@@ -1,3 +1,6 @@
+.env.*
+!.env.example
+data/feedback*.csv
 __pycache__/
 *.pyc
 .venv/
@@ -13,3 +16,6 @@ data/processed/*
 !data/processed/.gitkeep
 *.sqlite
 *.db
+
+# Trained models and metrics are build outputs, not source
+artifacts/

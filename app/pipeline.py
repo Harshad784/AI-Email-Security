@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from app.features import extract_signals
+from app.features.links import URL_RE, defang
 from app.models import classify
 from app.parsing.message import Message
 
@@ -33,17 +34,36 @@ REASONS = {
 
 def build_summary(result: dict) -> str:
     reasons = [REASONS[s["signal"]] for s in result["top_signals"] if s["signal"] in REASONS][:3]
+    if not reasons and result["label"] == "phishing" and result.get("model_terms"):
+        reasons = ["its wording resembles known phishing emails"]
     because = "; ".join(reasons)
-    if result["uncertain"]:
-        return "Not sure about this one, so send it to a reviewer. " + (
-            f"Signs found: {because}." if because else ""
+    if result.get("model_only"):
+        return (
+            "Not sure about this one, so send it to a reviewer. The wording resembles phishing "
+            "emails, but nothing about the sender or links looks suspicious."
         )
+    if result["uncertain"]:
+        text = "Not sure about this one, so send it to a reviewer."
+        if because:
+            return f"{text} Signs found: {because}."
+        wording = {"spam_with_phishing_probability", "legit_with_phishing_probability"}
+        if wording & set(result.get("review_reasons") or []):
+            return f"{text} Some of the wording resembles phishing emails."
+        return text
     if result["label"] == "phishing":
         return f"Likely phishing, do not click anything and report it: {because}."
+    if result["label"] == "spam":
+        return "Looks like spam (unwanted bulk mail), with no clear sign of a phishing attempt."
     return "No strong signs of phishing found. This is not a guarantee that the email is safe."
 
 
 def analyze_message(message: Message) -> dict:
     signals = extract_signals(message)
-    result = classify(signals)
+    result = classify(signals, message)
     return {**result, "summary": build_summary(result), **signals}
+
+
+def preview_text(message: Message, length: int = 200) -> str:
+    """Short inert preview. Any URL in the text is defanged so it cannot be clicked."""
+    text = " ".join(message.body_text.split())[:length]
+    return URL_RE.sub(lambda match: defang(match.group(0)), text)

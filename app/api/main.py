@@ -4,11 +4,17 @@ from __future__ import annotations
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from app.models import MODEL_VERSION
+from app.api.auth_routes import router as auth_router
+from app.api.mail_routes import router as mail_router
+from app.api.review_routes import router as review_router
+from app.models import model_version
 from app.parsing import ParseError, parse_eml_bytes
 from app.pipeline import analyze_message
 
-app = FastAPI(title="Email Analyzer", version="0.1.0")
+app = FastAPI(title="Email Analyzer", version="0.3.0")
+app.include_router(auth_router)
+app.include_router(mail_router)
+app.include_router(review_router)
 
 
 class AnalyzeRequest(BaseModel):
@@ -21,8 +27,8 @@ def health() -> dict:
 
 
 @app.get("/model/version")
-def model_version() -> dict:
-    return {"model_version": MODEL_VERSION}
+def get_model_version() -> dict:
+    return {"model_version": model_version()}
 
 
 @app.post("/analyze")

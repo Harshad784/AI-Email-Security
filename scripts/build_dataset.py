@@ -52,7 +52,7 @@ def iter_spamassassin(root: Path):
                 continue
             try:
                 yield _row("spamassassin", label, parse_eml_bytes(path.read_bytes()))
-            except ParseError:
+            except (ParseError, OSError):
                 yield None
 
 
@@ -71,12 +71,19 @@ def iter_enron(csv_path: Path):
             yield _row("enron", "spam" if tag == "spam" else "legitimate", message)
 
 
+def _is_mbox_file(path: Path) -> bool:
+    """Accept *.mbox files and extension-less phishing-YYYY files; skip README.txt, LICENSE.txt."""
+    if not path.is_file():
+        return False
+    return path.suffix == ".mbox" or (path.suffix == "" and path.name.startswith("phishing"))
+
+
 def iter_nazario(root: Path):
-    for path in sorted(root.glob("*.mbox")):
+    for path in sorted(p for p in root.iterdir() if _is_mbox_file(p)):
         for item in mailbox.mbox(str(path)):
             try:
                 yield _row("nazario", "phishing", parse_eml_bytes(item.as_bytes()))
-            except ParseError:
+            except (ParseError, OSError):
                 yield None
 
 
@@ -84,7 +91,7 @@ def iter_eml_dir(root: Path, source: str, label: str):
     for path in sorted(root.rglob("*.eml")):
         try:
             yield _row(source, label, parse_eml_bytes(path.read_bytes()))
-        except ParseError:
+        except (ParseError, OSError):
             yield None
 
 
