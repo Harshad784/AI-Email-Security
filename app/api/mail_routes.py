@@ -4,8 +4,8 @@ import logging
 from collections.abc import Callable
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 
 from app.api.deps import get_auth, get_graph_factory, get_review_store, require_session
 from app.auth import MicrosoftAuth, Session
