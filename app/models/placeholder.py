@@ -10,15 +10,22 @@ import math
 
 MODEL_VERSION = "placeholder-0.1.0"
 
+# Weights were re-set after measuring flag frequency on 12,860 recent phishing emails (Phishing Pot)
+# and 6,951 legitimate emails (SpamAssassin ham). These flags fire about as often on legitimate mail as
+# on phishing, so they carry little or no weight (they are still shown as evidence):
+#   insecure_http         phishing 46%   legitimate 73% to 96%   -> 0
+#   return_path_mismatch  phishing 30%   legitimate 62% to 91% (mailing lists)   -> 0
+#   reply_to_mismatch     phishing 19%   legitimate 19%   -> 1 (was 2)
+# The legitimate sample is from 2002 to 2003, so re-check these on modern mail.
 WEIGHTS: dict[str, dict[str, int]] = {
     "sender": {
-        "display_name_spoof": 3, "freemail_claims_company": 2, "reply_to_mismatch": 2,
-        "return_path_mismatch": 1, "spf_fail": 1, "dkim_fail": 1, "dmarc_fail": 2,
+        "display_name_spoof": 3, "freemail_claims_company": 2, "reply_to_mismatch": 1,
+        "return_path_mismatch": 0, "spf_fail": 1, "dkim_fail": 1, "dmarc_fail": 2,
         "missing_from": 1,
     },
     "link": {
         "href_mismatch": 3, "ip_host": 3, "userinfo_in_url": 3, "punycode": 2,
-        "shortener": 1, "suspicious_tld": 1, "many_subdomains": 1, "insecure_http": 1,
+        "shortener": 1, "suspicious_tld": 1, "many_subdomains": 1, "insecure_http": 0,
         "malformed_url": 1,
     },
     "language": {
@@ -59,4 +66,8 @@ def classify(signals: dict) -> dict:
         "model_version": MODEL_VERSION,
         "score": score,
         "top_signals": [{"signal": name, "weight": w} for name, w in contributions[:8]],
+        "model_terms": [],
+        "disagreement": False,
+        "model_only": False,
+        "review_reasons": [],
     }

@@ -31,6 +31,8 @@ class Message:
     text_body: str = ""
     html_body: str = ""
     attachments: list[Attachment] = field(default_factory=list)
+    source_id: str = ""  # id in the source system (for Outlook: the Graph message id)
+    has_attachments: bool = False  # true when a source reports attachments but gives no metadata
 
     @property
     def body_text(self) -> str:

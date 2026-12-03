@@ -1,4 +1,4 @@
-﻿"""Merge raw public datasets into one labeled CSV.
+"""Merge raw public datasets into one labeled CSV.
 
 Expected layout under --raw (see data/README.md for download links):
 
@@ -71,8 +71,15 @@ def iter_enron(csv_path: Path):
             yield _row("enron", "spam" if tag == "spam" else "legitimate", message)
 
 
+def _is_mbox_file(path: Path) -> bool:
+    """Accept *.mbox files and extension-less phishing-YYYY files; skip README.txt, LICENSE.txt."""
+    if not path.is_file():
+        return False
+    return path.suffix == ".mbox" or (path.suffix == "" and path.name.startswith("phishing"))
+
+
 def iter_nazario(root: Path):
-    for path in sorted(root.glob("*.mbox")):
+    for path in sorted(p for p in root.iterdir() if _is_mbox_file(p)):
         for item in mailbox.mbox(str(path)):
             try:
                 yield _row("nazario", "phishing", parse_eml_bytes(item.as_bytes()))
@@ -143,4 +150,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
