@@ -239,3 +239,15 @@ python scripts/threshold_sweep.py --phishing artifacts/scores_phishing.json --le
 The saved scores are numbers only (no email content). Settings chosen on the same data you measured are
 optimistic, so confirm the chosen row on emails the sweep never saw. The app reads the chosen values from
 `REVIEW_RULE_SCORE`, `REVIEW_SPAM_P_PHISHING` and `REVIEW_LEGIT_P_PHISHING`.
+
+## Web interface
+
+Start the server and open **http://localhost:8000/** (use `localhost`, not `127.0.0.1`).
+
+- **Inbox:** your newest messages with a verdict badge, a reading pane with the sender, link and language
+  evidence, and a **Report to security** button. A doubtful result always reads "Needs review", never the raw label.
+- **Review** (visible only to usernames listed in `REVIEWER_USERNAMES`): counts, the queue, claim and resolve
+  forms, and the CSV exports.
+- Plain HTML, CSS and JavaScript in `app/static`, with no build step. Anything that comes from an email is
+  inserted as text, never as HTML, and the page runs under a strict Content-Security-Policy
+  (`tests/test_static_files.py` and `tests/test_ui_routes.py` guard both).
