@@ -118,6 +118,7 @@ def test_callback_signs_in_and_rotates_the_session_id():
         old_id = login.cookies[deps.SESSION_COOKIE]
         callback = client.get("/auth/callback?code=c&state=s")
         assert callback.status_code == 302
+        assert callback.headers["location"] == "/"  # signed-in users land on the inbox page
         new_id = callback.cookies[deps.SESSION_COOKIE]
         assert new_id != old_id and store.get(old_id) is None
         me = client.get("/auth/me")

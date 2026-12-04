@@ -32,7 +32,7 @@ class Settings:
     ms_client_secret: str = ""
     ms_authority: str = "https://login.microsoftonline.com/common"
     ms_redirect_uri: str = "http://localhost:8000/auth/callback"
-    post_login_url: str = "/auth/me"
+    post_login_url: str = "/"
     session_cookie_secure: bool = False  # set SESSION_COOKIE_SECURE=true behind HTTPS
     session_ttl_seconds: int = 8 * 3600
     graph_base_url: str = "https://graph.microsoft.com/v1.0"
@@ -66,7 +66,7 @@ def get_settings() -> Settings:
         ms_redirect_uri=os.environ.get(
             "MS_REDIRECT_URI", "http://localhost:8000/auth/callback"
         ).strip(),
-        post_login_url=os.environ.get("POST_LOGIN_URL", "/auth/me").strip(),
+        post_login_url=os.environ.get("POST_LOGIN_URL", "/").strip(),
         session_cookie_secure=_env_bool("SESSION_COOKIE_SECURE", False),
         session_ttl_seconds=_env_int("SESSION_TTL_SECONDS", 8 * 3600),
         graph_base_url=os.environ.get("GRAPH_BASE_URL", "https://graph.microsoft.com/v1.0").strip(),
