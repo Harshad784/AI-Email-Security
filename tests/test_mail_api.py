@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.api import deps  # noqa: E402
 from app.api.main import app  # noqa: E402
 from app.auth import SessionStore  # noqa: E402
+from app.db import CalibrationStore  # noqa: E402
 from app.sources import GraphThrottled, GraphUnauthorized  # noqa: E402
 from tests.graph_fixtures import HAM, PHISH, WITH_ATTACHMENT  # noqa: E402
 
@@ -34,10 +35,16 @@ class FakeGraph:
     def __init__(self, items=None, error=None):
         self.items, self.error = items or [], error
 
+    last_folder = None
+
     def list_inbox(self, limit):
         if self.error:
             raise self.error
         return self.items[:limit]
+
+    def list_folder(self, folder, limit):
+        self.last_folder = folder
+        return self.list_inbox(limit)
 
     def get_message(self, message_id):
         if self.error:
@@ -51,6 +58,7 @@ def client_with(graph=None, signed_in=True):
     app.dependency_overrides[deps.get_sessions] = lambda: store
     app.dependency_overrides[deps.get_auth] = lambda: FakeAuth()
     app.dependency_overrides[deps.get_graph_factory] = lambda: (lambda token: graph or FakeGraph())
+    app.dependency_overrides[deps.get_calibration_store] = lambda: CalibrationStore()
     client = TestClient(app, follow_redirects=False)
     if signed_in:
         session = store.create()
@@ -145,3 +153,13 @@ def test_sign_in_reports_503_when_not_configured():
     finally:
         app.dependency_overrides.clear()
     assert response.status_code == 503
+
+
+def test_folder_choice_reaches_the_graph_client_and_defaults_to_the_inbox():
+    graph = FakeGraph([HAM])
+    with client_with(graph) as (client, _):
+        assert client.get("/mail/messages").status_code == 200
+        assert graph.last_folder is None  # the default path is the plain inbox call
+        assert client.get("/mail/messages?folder=junk").status_code == 200
+        assert graph.last_folder == "junk"
+        assert client.get("/mail/messages?folder=sent").status_code == 422  # only inbox and junk are readable

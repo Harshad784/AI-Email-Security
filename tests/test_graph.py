@@ -158,3 +158,40 @@ def test_preview_is_short_and_defanged():
     assert "https://" not in text and "http://" not in text
     assert "hxxps://www[.]paypal[.]com/verify" in text
     assert len(preview_text(graph_to_message(HAM), length=20)) <= 20
+
+
+def test_junk_folder_uses_the_well_known_folder_name():
+    client, session = _client([("messages", FakeResponse(200, page([HAM])))])
+    client.list_folder("junk", limit=5)
+    assert "/me/mailFolders/junkemail/messages" in session.calls[0][0]
+    client.list_inbox(limit=5)
+    assert "/me/mailFolders/inbox/messages" in session.calls[1][0]
+
+
+def test_only_known_folders_can_be_read():
+    client, session = _client([("messages", FakeResponse(200, page([HAM])))])
+    for bad in ("sent", "drafts", "../inbox", ""):
+        try:
+            client.list_folder(bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"expected ValueError for {bad!r}")
+    assert session.calls == []  # nothing was requested
+
+
+def test_graph_source_picks_the_folder():
+    calls = []
+
+    class Recorder:
+        def list_inbox(self, limit):
+            calls.append(("inbox", limit))
+            return [HAM]
+
+        def list_folder(self, folder, limit):
+            calls.append((folder, limit))
+            return [PHISH]
+
+    source = GraphSource(Recorder())
+    assert source.fetch(3)[0].source_id == HAM["id"]
+    assert source.fetch(4, "junk")[0].source_id == PHISH["id"]
+    assert calls == [("inbox", 3), ("junk", 4)]

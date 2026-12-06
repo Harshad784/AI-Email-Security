@@ -18,6 +18,8 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_BASE_URL = "https://graph.microsoft.com/v1.0"
 PAGE_SIZE = 50
+# Graph well-known folder names for the folders the app may read.
+FOLDERS = {"inbox": "inbox", "junk": "junkemail"}
 SELECT_FIELDS = (
     "id,subject,from,sender,toRecipients,replyTo,receivedDateTime,"
     "internetMessageId,hasAttachments,body,internetMessageHeaders"
@@ -84,9 +86,14 @@ class GraphClient:
 
     def list_inbox(self, limit: int = 25) -> list[dict]:
         """Newest inbox messages first. Follows paging links until `limit` is reached."""
+        return self.list_folder("inbox", limit)
+
+    def list_folder(self, folder: str, limit: int = 25) -> list[dict]:
+        if folder not in FOLDERS:
+            raise ValueError(f"folder must be one of {', '.join(FOLDERS)}")
         limit = max(1, limit)
         url: str | None = (
-            f"{self._base}/me/mailFolders/inbox/messages"
+            f"{self._base}/me/mailFolders/{FOLDERS[folder]}/messages"
             f"?$top={min(limit, PAGE_SIZE)}&$select={SELECT_FIELDS}"
             "&$orderby=receivedDateTime%20desc"
         )
@@ -163,8 +170,9 @@ class GraphSource:
     def __init__(self, client: GraphClient):
         self._client = client
 
-    def fetch(self, limit: int) -> list[Message]:
-        return [graph_to_message(item) for item in self._client.list_inbox(limit)]
+    def fetch(self, limit: int, folder: str = "inbox") -> list[Message]:
+        items = self._client.list_inbox(limit) if folder == "inbox" else self._client.list_folder(folder, limit)
+        return [graph_to_message(item) for item in items]
 
     def fetch_one(self, message_id: str) -> Message:
         return graph_to_message(self._client.get_message(message_id))

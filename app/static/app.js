@@ -24,10 +24,11 @@
 
   // ---------- state ----------
   const state = {
-    me: null, view: "inbox", limit: 25,
+    me: null, view: "inbox", limit: 25, folder: "inbox",
     messages: [], inboxLoaded: false, inboxLoading: false,
     selectedId: null, detail: null, detailLoading: false, reportInfo: null,
     stats: null, queue: [], queueFilter: "open", selectedReport: null,
+    calib: { status: null, queue: [], loading: false, result: null },
   };
 
   // ---------- wording ----------
@@ -135,7 +136,9 @@
     if (!state.me) return;
     nav.append(h("span", { class: "chip-account", text: `${state.me.name || state.me.username} (${state.me.account_type})` }));
     nav.append(h("button", { class: "btn", type: "button", "aria-current": state.view === "inbox" ? "page" : null,
-      text: "Inbox", onclick: () => { state.view = "inbox"; render(); } }));
+      text: "Inbox", onclick: () => { state.view = "inbox"; render(); loadInbox(false); } }));
+    nav.append(h("button", { class: "btn", type: "button", "aria-current": state.view === "calibrate" ? "page" : null,
+      text: "Calibrate", onclick: () => { state.view = "calibrate"; loadCalibStatus(); render(); } }));
     if (state.me.is_reviewer) {
       nav.append(h("button", { class: "btn", type: "button", "aria-current": state.view === "review" ? "page" : null,
         text: "Review", onclick: () => { state.view = "review"; loadReview(); render(); } }));
@@ -161,11 +164,15 @@
         h("select", { "aria-label": "Number of messages", onchange: (e) => { state.limit = Number(e.target.value); loadInbox(true); } },
           [10, 25, 50].map((n) => h("option", { value: n, selected: n === state.limit ? true : null, text: String(n) }))),
         " newest"),
+      h("label", { class: "small muted" }, "Folder ",
+        h("select", { "aria-label": "Folder", onchange: (e) => { state.folder = e.target.value; state.selectedId = null; state.detail = null; loadInbox(true); } },
+          [["inbox", "Inbox"], ["junk", "Junk"]].map(([value, text]) =>
+            h("option", { value, selected: value === state.folder ? true : null, text })))),
       h("span", { class: "small muted", text: "Verdicts are decision support, not a guarantee." }));
 
     const list = h("div", { class: "card list", role: "list", "aria-label": "Messages" });
     if (state.inboxLoading && !state.messages.length) list.append(h("div", { class: "empty", text: "Reading your inbox…" }));
-    else if (!state.messages.length) list.append(h("div", { class: "empty", text: "No messages found in your Inbox." }));
+    else if (!state.messages.length) list.append(h("div", { class: "empty", text: `No messages found in your ${state.folder === "junk" ? "Junk folder" : "Inbox"}.` }));
     for (const message of state.messages) {
       const verdict = verdictOf(message.analysis);
       list.append(h("button", { class: "item", type: "button", role: "listitem",
@@ -390,7 +397,7 @@
     if (state.inboxLoading || (state.inboxLoaded && !force)) return;
     state.inboxLoading = true; render();
     try {
-      const data = await api(`/mail/messages?limit=${state.limit}`);
+      const data = await api(`/mail/messages?limit=${state.limit}&folder=${state.folder}`);
       state.messages = data.messages; state.inboxLoaded = true;
       if (!state.messages.some((m) => m.id === state.selectedId)) { state.selectedId = null; state.detail = null; }
     } catch (error) { handle(error); }
@@ -446,11 +453,113 @@
     state.view = "inbox"; state.selectedId = null; state.detail = null; state.selectedReport = null; signedOut();
   }
 
+  // ---------- calibrate: the user labels a sample of their own mail ----------
+  function renderCalibrate() {
+    const calib = state.calib;
+    const status = calib.status;
+    const wrap = h("div", { class: "calib" });
+
+    wrap.append(h("section", { class: "card" },
+      h("h2", { text: "Teach the app what normal mail looks like for you" }),
+      h("p", { text: "The model was trained on other people's mail, so it can misjudge yours. Label about 30 of your recent emails and the app adjusts its scores to your inbox." }),
+      h("p", { class: "small muted", text: "Only the model's three scores, your label and a scrambled reference are stored. Never the text, subject or addresses of your email. Only you can see or remove this." })));
+
+    if (!status) { wrap.append(h("div", { class: "empty", text: "Loading…" })); return wrap; }
+    if (!status.model_loaded) {
+      wrap.append(h("section", { class: "card" }, h("p", { text: "No trained model is loaded on the server, so there is nothing to calibrate yet." })));
+      return wrap;
+    }
+
+    const share = Math.min(100, Math.round((status.labeled / status.min_labels) * 100));
+    const fill = h("span"); fill.style.width = `${share}%`;
+    const counts = status.class_counts || {};
+    const state_text = status.active ? `Active, fitted on ${status.fitted_examples} emails`
+      : status.outdated ? "Out of date: the model changed, so label again" : "Not active yet";
+    wrap.append(h("section", { class: "card" },
+      h("div", { class: "row" }, h("strong", { text: `${status.labeled} labeled` }),
+        h("span", { class: `badge ${status.active ? "badge-ok" : "badge-unknown"}`, text: state_text })),
+      h("div", { class: "bar", "aria-label": "Progress towards the minimum" }, fill),
+      h("div", { class: "small muted", text: `Normal ${counts.legitimate || 0} · Spam ${counts.spam || 0} · Phishing ${counts.phishing || 0}. At least ${status.min_labels} emails and two different kinds are needed.${status.stale_labels ? ` ${status.stale_labels} older labels no longer apply.` : ""}` })));
+
+    const current = calib.queue[0];
+    const card = h("section", { class: "card detail" });
+    if (current) {
+      card.append(h("div", { class: "small muted", text: `${calib.queue.length} left in this batch` }),
+        h("h2", { text: current.subject || "(no subject)" }),
+        h("div", { class: "muted small", text: `From ${current.from} · ${when(current.received)}` }),
+        h("p", { class: "preview-box", text: current.preview || "" }),
+        h("div", { class: "row" },
+          h("button", { class: "btn primary", type: "button", text: "Normal email", onclick: () => labelCurrent("legitimate") }),
+          h("button", { class: "btn", type: "button", text: "Spam", onclick: () => labelCurrent("spam") }),
+          h("button", { class: "btn", type: "button", text: "Phishing", onclick: () => labelCurrent("phishing") }),
+          h("button", { class: "btn", type: "button", text: "Skip", onclick: skipCurrent })));
+    } else {
+      card.append(h("p", { text: "Label a random sample of your recent inbox." }),
+        h("button", { class: "btn primary", type: "button", text: calib.loading ? "Loading…" : "Load emails to label",
+          disabled: calib.loading, onclick: loadSample }));
+    }
+    wrap.append(card);
+
+    const actions = h("section", { class: "card" }, h("div", { class: "row" },
+      h("button", { class: "btn primary", type: "button", id: "apply-calibration", text: "Apply my calibration",
+        disabled: !status.can_fit, onclick: applyCalibration }),
+      h("button", { class: "btn", type: "button", text: "Remove my labels and calibration", onclick: resetCalibration })));
+    if (calib.result) {
+      actions.append(h("p", { class: "small", text: `Applied to ${calib.result.examples} labeled emails. Before: ${percent(calib.result.accuracy_before)} matched your labels. After: ${percent(calib.result.accuracy_after)}.` }),
+        h("p", { class: "small muted", text: `${calib.result.note} Open the inbox to see the new verdicts.` }));
+    }
+    wrap.append(actions);
+    return wrap;
+  }
+
+  async function loadCalibStatus() {
+    try { state.calib.status = await api("/calibration/status"); } catch (error) { handle(error); }
+    render();
+  }
+  async function loadSample() {
+    state.calib.loading = true; render();
+    try {
+      const data = await api("/calibration/sample?n=10");
+      state.calib.queue = data.emails; state.calib.status = data.status;
+      if (!data.emails.length) say("No unlabeled emails left in your recent inbox.");
+    } catch (error) { handle(error); }
+    state.calib.loading = false; render();
+  }
+  async function labelCurrent(label) {
+    const current = state.calib.queue[0];
+    if (!current) return;
+    try {
+      state.calib.status = await api("/calibration/label", { json: { message_id: current.id, label } });
+      state.calib.queue.shift(); state.calib.result = null;
+    } catch (error) { handle(error); return; }
+    render();
+    if (!state.calib.queue.length && state.calib.status && !state.calib.status.can_fit) loadSample();
+  }
+  function skipCurrent() { state.calib.queue.shift(); render(); }
+  function inboxIsStale() { state.inboxLoaded = false; state.messages = []; state.selectedId = null; state.detail = null; }
+  async function applyCalibration() {
+    try {
+      const data = await api("/calibration/fit", { method: "POST" });
+      state.calib.result = data.result; state.calib.status = data.status; inboxIsStale();
+      say("Calibration applied.");
+    } catch (error) { handle(error); }
+    render();
+  }
+  async function resetCalibration() {
+    try {
+      state.calib.status = await api("/calibration/reset", { method: "DELETE" });
+      state.calib.queue = []; state.calib.result = null; inboxIsStale();
+      say("Your labels and calibration were removed.");
+    } catch (error) { handle(error); }
+    render();
+  }
+
   // ---------- render ----------
   function render() {
     renderNav();
     const view = $("#view");
     if (!state.me) { view.replaceChildren(renderSignedOut()); return; }
+    if (state.view === "calibrate") { view.replaceChildren(renderCalibrate()); return; }
     view.replaceChildren(state.view === "review" && state.me.is_reviewer ? renderReview() : renderInbox());
   }
 

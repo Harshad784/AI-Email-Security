@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.api import deps  # noqa: E402
 from app.api.main import app  # noqa: E402
 from app.auth import SessionStore  # noqa: E402
-from app.db import ReviewStore  # noqa: E402
+from app.db import CalibrationStore, ReviewStore  # noqa: E402
 from tests.graph_fixtures import HAM, PHISH  # noqa: E402
 
 REVIEWER = "pat@example.com"
@@ -40,6 +40,7 @@ def api(username=REVIEWER, items=None, signed_in=True):
     app.dependency_overrides[deps.get_auth] = lambda: FakeAuth()
     app.dependency_overrides[deps.get_graph_factory] = lambda: (lambda token: graph)
     app.dependency_overrides[deps.get_review_store] = lambda: store
+    app.dependency_overrides[deps.get_calibration_store] = lambda: CalibrationStore()
     client = TestClient(app, follow_redirects=False)
     if signed_in:
         session = sessions.create()
@@ -149,3 +150,27 @@ def test_incident_export_filters_and_neutralizes_formulas():
     assert "'=HYPERLINK" in everything.text and ",=HYPERLINK" not in everything.text
     assert "paypa1-secure.xyz" in only_new.text
     assert len(nothing.text.strip().splitlines()) == 1  # header only
+
+
+def test_reviewers_cannot_review_their_own_reports_when_switched_off():
+    other_name = "other@example.com"
+    with api() as (client, _):
+        report_id = _report(client).json()["report_id"]
+        with mock.patch.dict(os.environ, {"ALLOW_SELF_REVIEW": "false",
+                                          "REVIEWER_USERNAMES": f"{REVIEWER},{other_name}"}):
+            own = client.post(f"/review/{report_id}/claim")
+            other = TestClient(app, follow_redirects=False)
+            session = app.dependency_overrides[deps.get_sessions]().create()
+            session.user = {"name": "Other", "username": other_name, "account_type": "work"}
+            other.cookies.set(deps.SESSION_COOKIE, session.id)
+            claimed = other.post(f"/review/{report_id}/claim")
+            own_resolve = client.post(f"/review/{report_id}/resolve", json={"decision": "confirm"})
+    assert own.status_code == 403 and "filed" in own.json()["detail"]
+    assert own_resolve.status_code == 403
+    assert claimed.status_code == 200 and claimed.json()["status"] == "in_review"
+
+
+def test_self_review_is_allowed_by_default_for_solo_testing():
+    with api() as (client, _):
+        report_id = _report(client).json()["report_id"]
+        assert client.post(f"/review/{report_id}/claim").status_code == 200

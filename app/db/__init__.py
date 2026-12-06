@@ -1,3 +1,4 @@
+from app.db.calibration import MIN_LABELS, CalibrationError, CalibrationStore, fit_for_user
 from app.db.reviews import (
     InvalidTransition,
     NotFound,
@@ -7,6 +8,10 @@ from app.db.reviews import (
 )
 
 __all__ = [
+    "MIN_LABELS",
+    "CalibrationError",
+    "CalibrationStore",
+    "fit_for_user",
     "InvalidTransition",
     "NotFound",
     "ReviewError",

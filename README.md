@@ -251,3 +251,33 @@ Start the server and open **http://localhost:8000/** (use `localhost`, not `127.
 - Plain HTML, CSS and JavaScript in `app/static`, with no build step. Anything that comes from an email is
   inserted as text, never as HTML, and the page runs under a strict Content-Security-Policy
   (`tests/test_static_files.py` and `tests/test_ui_routes.py` guard both).
+
+## Calibrate (each user labels a sample of their own mail)
+
+Open **Calibrate** in the web interface. The app shows a random sample of your recent inbox, one email at a
+time. Mark each as **Normal**, **Spam** or **Phishing** (or skip). After at least 20 labels covering two
+different kinds, click **Apply my calibration**. Verdicts in your inbox then use the correction
+(the model version shows a `+user` suffix).
+
+- **Privacy:** only the model's three scores, your label and a keyed hash of the message id are stored
+  (table `calibration_labels`). Never the subject, text or addresses. **Remove my labels and calibration**
+  deletes everything for your account.
+- **Per user:** one person's calibration never affects another's.
+- **Model changes:** a calibration is tied to the model it was fitted for. After retraining, labels made with
+  the old model stop applying and you label again.
+- **Honest limits:** the accuracy shown after applying is measured on the same emails you labeled, so it is
+  optimistic. Label a random mix of your mail, not only the suspicious messages.
+- Endpoints: `GET /calibration/status`, `GET /calibration/sample`, `POST /calibration/label`,
+  `POST /calibration/fit`, `DELETE /calibration/reset`.
+- Set `REPORT_HASH_SECRET` in `.env`. It keys the hashes.
+
+## Junk folder, self-review rule, retention
+
+- **Junk folder:** the inbox screen has a **Folder** choice (Inbox or Junk). Outlook's own filter sometimes puts
+  suspicious or legitimate mail in Junk, so the app can read it too (`GET /mail/messages?folder=junk`). Only the
+  Inbox and Junk folders can be read.
+- **Separation of duties:** set `ALLOW_SELF_REVIEW=false` in `.env` and nobody can claim, resolve or close a report
+  they filed themselves (HTTP 403). It defaults to `true` so one person can test alone. Use `false` in production.
+- **Retention:** `python scripts/purge_old_data.py` deletes reports and calibration labels older than
+  `RETENTION_DAYS` (default 90) and records only the counts in the audit log. Schedule it nightly with Windows
+  Task Scheduler, running the command in the project folder.

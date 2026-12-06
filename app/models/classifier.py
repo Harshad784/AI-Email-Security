@@ -13,6 +13,8 @@ import logging
 import os
 from pathlib import Path
 
+import numpy as np
+
 from app.models import placeholder
 from app.models.baseline import LABELS, TrainedModel, load_model, make_text
 from app.models.calibration import load_calibrator
@@ -123,7 +125,7 @@ def review_decision(
     }
 
 
-def classify(signals: dict, message: Message | None = None) -> dict:
+def classify(signals: dict, message: Message | None = None, user_calibrator=None) -> dict:
     rules = placeholder.classify(signals)
     model = get_model()
     if model is None or message is None:
@@ -131,6 +133,13 @@ def classify(signals: dict, message: Message | None = None) -> dict:
 
     text = make_text(message.subject, message.body_text)
     probabilities = model.predict_proba_dict(text)
+    raw_probabilities = dict(probabilities)  # before any per-user correction (needed to fit one)
+    version = _version(model)
+    if user_calibrator is not None:
+        row = np.array([[probabilities[name] for name in LABELS]])
+        corrected = user_calibrator.apply(row)[0]
+        probabilities = {name: float(p) for name, p in zip(LABELS, corrected, strict=True)}
+        version += "+user"
     decision = review_decision(probabilities, rules["score"])
     label = decision["label"]
 
@@ -138,7 +147,8 @@ def classify(signals: dict, message: Message | None = None) -> dict:
         "label": label,
         "probabilities": {name: round(p, 4) for name, p in probabilities.items()},
         "uncertain": decision["uncertain"],
-        "model_version": _version(model),
+        "model_version": version,
+        "raw_probabilities": raw_probabilities,
         "score": rules["score"],
         "top_signals": rules["top_signals"],
         "model_terms": model.explain(text, label),

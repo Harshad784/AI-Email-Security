@@ -8,7 +8,9 @@ from fastapi import Depends, HTTPException, Request
 
 from app.auth import MicrosoftAuth, Session, SessionStore
 from app.config import get_settings
-from app.db import ReviewStore
+from app.db import CalibrationStore, ReviewStore
+from app.models import model_version
+from app.reports import reporter_ref
 from app.sources import GraphClient
 
 SESSION_COOKIE = "ea_session"
@@ -64,3 +66,19 @@ def require_reviewer(session: Session = Depends(require_session)) -> Session:
             detail="Reviewer access required. Reviewers are listed in REVIEWER_USERNAMES.",
         )
     return session
+
+
+@lru_cache
+def get_calibration_store() -> CalibrationStore:
+    return CalibrationStore(get_settings().database_path)
+
+
+def user_ref_for(session: Session) -> str:
+    """A keyed hash of the signed-in username. It identifies the user's labels without storing the name."""
+    username = (session.user or {}).get("username", "")
+    return reporter_ref(get_settings().report_hash_secret, username)
+
+
+def user_calibrator_for(session: Session, store: CalibrationStore):
+    """This user's calibration, if one was fitted for the model that is loaded now."""
+    return store.get_calibrator(user_ref_for(session), model_version())

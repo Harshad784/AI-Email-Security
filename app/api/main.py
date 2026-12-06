@@ -5,6 +5,7 @@ from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.api.auth_routes import router as auth_router
+from app.api.calibration_routes import router as calibration_router
 from app.api.mail_routes import router as mail_router
 from app.api.review_routes import router as review_router
 from app.api.ui_routes import router as ui_router
@@ -15,6 +16,7 @@ from app.pipeline import analyze_message
 app = FastAPI(title="Email Analyzer", version="0.3.0")
 app.include_router(auth_router)
 app.include_router(mail_router)
+app.include_router(calibration_router)
 app.include_router(review_router)
 app.include_router(ui_router)
 
@@ -24,7 +26,7 @@ UI_CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
     "connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 )
-NO_STORE_PREFIXES = ("/auth", "/mail", "/review", "/export")
+NO_STORE_PREFIXES = ("/auth", "/mail", "/review", "/export", "/calibration")
 
 
 @app.middleware("http")

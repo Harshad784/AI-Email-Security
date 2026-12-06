@@ -42,6 +42,8 @@ class Settings:
     reviewer_usernames: str = ""  # comma-separated Microsoft usernames allowed to review
     feedback_text_chars: int = 2000  # redacted text kept per report for retraining (0 = keep none)
     report_hash_secret: str = "change-me-in-production"
+    allow_self_review: bool = True  # set ALLOW_SELF_REVIEW=false so reviewers cannot resolve their own reports
+    retention_days: int = 90  # scripts/purge_old_data.py deletes reports older than this
 
     @property
     def reviewer_set(self) -> frozenset[str]:
@@ -75,4 +77,6 @@ def get_settings() -> Settings:
         reviewer_usernames=os.environ.get("REVIEWER_USERNAMES", "").strip(),
         feedback_text_chars=_env_int("FEEDBACK_TEXT_CHARS", 2000),
         report_hash_secret=os.environ.get("REPORT_HASH_SECRET", "change-me-in-production"),
+        allow_self_review=_env_bool("ALLOW_SELF_REVIEW", True),
+        retention_days=_env_int("RETENTION_DAYS", 90),
     )
