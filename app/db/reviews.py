@@ -91,6 +91,11 @@ class ReviewStore:
         with self._lock, self._conn:
             self._conn.executescript(SCHEMA)
 
+    def close_database(self) -> None:
+        """Release the database file. Needed on Windows, which will not delete a file that is still open."""
+        with self._lock:
+            self._conn.close()
+
     # ---------- helpers ----------
     def _audit(self, actor: str, action: str, report_id: str | None, before=None, after=None) -> None:
         self._conn.execute(
@@ -153,6 +158,11 @@ class ReviewStore:
                 after={"status": "new", "model_label": report["model_label"]},
             )
             return report_id, True
+
+    def reporter_ref_of(self, report_id: str) -> str:
+        """The keyed hash of whoever filed the report (never their name)."""
+        with self._lock:
+            return self._row(report_id)["reporter_ref"]
 
     def get_report(self, report_id: str) -> dict:
         with self._lock:

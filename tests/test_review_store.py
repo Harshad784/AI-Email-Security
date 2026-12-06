@@ -164,3 +164,16 @@ def test_purge_removes_old_reports_but_keeps_audit_without_content():
         pass
     else:
         raise AssertionError("expected NotFound")
+
+
+def test_the_reporter_reference_is_available_for_the_self_review_check():
+    store = ReviewStore()
+    report = _report(user="someone@example.com")
+    report_id, _ = store.create_report(report)
+    assert store.reporter_ref_of(report_id) == report["reporter_ref"]
+    assert "someone@example.com" not in store.reporter_ref_of(report_id)
+    try:
+        store.reporter_ref_of("missing")
+    except NotFound:
+        return
+    raise AssertionError("expected NotFound")

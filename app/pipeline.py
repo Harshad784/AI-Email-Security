@@ -57,9 +57,9 @@ def build_summary(result: dict) -> str:
     return "No strong signs of phishing found. This is not a guarantee that the email is safe."
 
 
-def analyze_message(message: Message) -> dict:
+def analyze_message(message: Message, calibrator=None) -> dict:
     signals = extract_signals(message)
-    result = classify(signals, message)
+    result = classify(signals, message, calibrator)
     return {**result, "summary": build_summary(result), **signals}
 
 

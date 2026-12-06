@@ -18,6 +18,9 @@ def _ref(secret: str, *parts: str) -> str:
     return hmac.new(secret.encode(), ":".join(parts).encode(), hashlib.sha256).hexdigest()
 
 
+hashed_ref = _ref  # public name for other modules that need keyed hashes
+
+
 def reporter_ref(secret: str, username: str) -> str:
     return _ref(secret, "reporter", username.strip().lower())
 

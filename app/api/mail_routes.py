@@ -2,15 +2,23 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from app.api.deps import get_auth, get_graph_factory, get_review_store, require_session
+from app.api.deps import (
+    get_auth,
+    get_calibration_store,
+    get_graph_factory,
+    get_review_store,
+    require_session,
+    user_calibrator_for,
+)
 from app.auth import MicrosoftAuth, Session
 from app.config import get_settings
-from app.db import ReviewStore
+from app.db import CalibrationStore, ReviewStore
 from app.pipeline import analyze_message, preview_text
 from app.reports import build_report
 from app.sources import (
@@ -64,14 +72,17 @@ def _graph_call(func, *args):
 @router.get("/messages")
 def list_messages(
     limit: int = Query(25, ge=1, le=100),
+    folder: Literal["inbox", "junk"] = "inbox",
     session: Session = Depends(require_session),
     auth: MicrosoftAuth = Depends(get_auth),
     factory: Callable[[str], GraphClient] = Depends(get_graph_factory),
+    cal_store: CalibrationStore = Depends(get_calibration_store),
 ) -> JSONResponse:
-    """Fetch the newest inbox messages and analyze each one. Nothing is stored."""
+    """Fetch the newest messages of the Inbox (or Junk) and analyze each one. Nothing is stored."""
     limit = min(limit, get_settings().graph_max_messages)
     source = GraphSource(_client(session, auth, factory))
-    messages = _graph_call(source.fetch, limit)
+    messages = _graph_call(source.fetch, limit, folder)
+    calibrator = user_calibrator_for(session, cal_store)
 
     results = []
     for message in messages:
@@ -84,7 +95,7 @@ def list_messages(
             "preview": preview_text(message),
         }
         try:
-            analysis = analyze_message(message)
+            analysis = analyze_message(message, calibrator)
             entry["analysis"] = {key: analysis[key] for key in COMPACT_KEYS}
         except Exception:  # one odd email must not fail the whole list
             logger.exception("Analysis failed for one message")
@@ -100,6 +111,7 @@ def get_message(
     session: Session = Depends(require_session),
     auth: MicrosoftAuth = Depends(get_auth),
     factory: Callable[[str], GraphClient] = Depends(get_graph_factory),
+    cal_store: CalibrationStore = Depends(get_calibration_store),
 ) -> dict:
     """Full evidence (links, sender, language) for one message."""
     source = GraphSource(_client(session, auth, factory))
@@ -111,7 +123,7 @@ def get_message(
         "received": message.date,
         "has_attachments": message.has_attachments,
         "preview": preview_text(message),
-        "analysis": analyze_message(message),
+        "analysis": analyze_message(message, user_calibrator_for(session, cal_store)),
     }
 
 
@@ -127,6 +139,7 @@ def report_message(
     auth: MicrosoftAuth = Depends(get_auth),
     factory: Callable[[str], GraphClient] = Depends(get_graph_factory),
     store: ReviewStore = Depends(get_review_store),
+    cal_store: CalibrationStore = Depends(get_calibration_store),
 ) -> dict:
     """Share a redacted record of this email with security reviewers.
 
@@ -136,7 +149,7 @@ def report_message(
     settings = get_settings()
     source = GraphSource(_client(session, auth, factory))
     message = _graph_call(source.fetch_one, message_id)
-    analysis = analyze_message(message)
+    analysis = analyze_message(message, user_calibrator_for(session, cal_store))
     report = build_report(
         message,
         analysis,

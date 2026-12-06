@@ -32,7 +32,7 @@ class Settings:
     ms_client_secret: str = ""
     ms_authority: str = "https://login.microsoftonline.com/common"
     ms_redirect_uri: str = "http://localhost:8000/auth/callback"
-    post_login_url: str = "/auth/me"
+    post_login_url: str = "/"
     session_cookie_secure: bool = False  # set SESSION_COOKIE_SECURE=true behind HTTPS
     session_ttl_seconds: int = 8 * 3600
     graph_base_url: str = "https://graph.microsoft.com/v1.0"
@@ -42,6 +42,8 @@ class Settings:
     reviewer_usernames: str = ""  # comma-separated Microsoft usernames allowed to review
     feedback_text_chars: int = 2000  # redacted text kept per report for retraining (0 = keep none)
     report_hash_secret: str = "change-me-in-production"
+    allow_self_review: bool = True  # set ALLOW_SELF_REVIEW=false so reviewers cannot resolve their own reports
+    retention_days: int = 90  # scripts/purge_old_data.py deletes reports older than this
 
     @property
     def reviewer_set(self) -> frozenset[str]:
@@ -66,7 +68,7 @@ def get_settings() -> Settings:
         ms_redirect_uri=os.environ.get(
             "MS_REDIRECT_URI", "http://localhost:8000/auth/callback"
         ).strip(),
-        post_login_url=os.environ.get("POST_LOGIN_URL", "/auth/me").strip(),
+        post_login_url=os.environ.get("POST_LOGIN_URL", "/").strip(),
         session_cookie_secure=_env_bool("SESSION_COOKIE_SECURE", False),
         session_ttl_seconds=_env_int("SESSION_TTL_SECONDS", 8 * 3600),
         graph_base_url=os.environ.get("GRAPH_BASE_URL", "https://graph.microsoft.com/v1.0").strip(),
@@ -75,4 +77,6 @@ def get_settings() -> Settings:
         reviewer_usernames=os.environ.get("REVIEWER_USERNAMES", "").strip(),
         feedback_text_chars=_env_int("FEEDBACK_TEXT_CHARS", 2000),
         report_hash_secret=os.environ.get("REPORT_HASH_SECRET", "change-me-in-production"),
+        allow_self_review=_env_bool("ALLOW_SELF_REVIEW", True),
+        retention_days=_env_int("RETENTION_DAYS", 90),
     )
