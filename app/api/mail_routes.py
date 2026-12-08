@@ -19,7 +19,7 @@ from app.api.deps import (
 from app.auth import MicrosoftAuth, Session
 from app.config import get_settings
 from app.db import CalibrationStore, ReviewStore
-from app.pipeline import analyze_message, preview_text
+from app.pipeline import analyze_message, display_body, preview_text
 from app.reports import build_report
 from app.sources import (
     GraphClient,
@@ -113,9 +113,10 @@ def get_message(
     factory: Callable[[str], GraphClient] = Depends(get_graph_factory),
     cal_store: CalibrationStore = Depends(get_calibration_store),
 ) -> dict:
-    """Full evidence (links, sender, language) for one message."""
+    """One message: its text (inert, links defanged) and the full evidence (links, sender, language)."""
     source = GraphSource(_client(session, auth, factory))
     message = _graph_call(source.fetch_one, message_id)
+    body, body_truncated = display_body(message)
     return {
         "id": message.source_id,
         "subject": message.subject,
@@ -123,6 +124,8 @@ def get_message(
         "received": message.date,
         "has_attachments": message.has_attachments,
         "preview": preview_text(message),
+        "body": body,
+        "body_truncated": body_truncated,
         "analysis": analyze_message(message, user_calibrator_for(session, cal_store)),
     }
 

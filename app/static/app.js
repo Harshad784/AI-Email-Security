@@ -225,10 +225,25 @@
       box.append(bars);
     }
 
+    box.append(renderBody(detail));
     if (state.detailLoading && !detail) box.append(h("div", { class: "muted small", text: "Loading the evidence…" }));
     if (detail) box.append(renderPanels(detail.analysis));
     box.append(renderReport(summary));
     return box;
+  }
+
+  function renderBody(detail) {
+    const wrap = h("div", { class: "message" }, h("h3", { text: "Message" }));
+    if (!detail) {
+      wrap.append(h("div", { class: "small muted", text: state.detailLoading ? "Loading the message…" : "The message could not be loaded." }));
+      return wrap;
+    }
+    wrap.append(h("div", { class: "message-body", tabindex: "0", role: "region", "aria-label": "Message text",
+      text: detail.body || "(This email has no text content.)" }));
+    const notes = ["Shown as plain text. Links are defanged (hxxp) so they cannot be clicked."];
+    if (detail.body_truncated) notes.push("Only the first 20,000 characters are shown.");
+    wrap.append(h("div", { class: "small muted", text: notes.join(" ") }));
+    return wrap;
   }
 
   function renderPanels(analysis) {
