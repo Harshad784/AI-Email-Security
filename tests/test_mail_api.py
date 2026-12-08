@@ -163,3 +163,15 @@ def test_folder_choice_reaches_the_graph_client_and_defaults_to_the_inbox():
         assert client.get("/mail/messages?folder=junk").status_code == 200
         assert graph.last_folder == "junk"
         assert client.get("/mail/messages?folder=sent").status_code == 422  # only inbox and junk are readable
+
+
+def test_detail_includes_the_defanged_message_text_but_the_list_does_not():
+    with client_with(FakeGraph([PHISH])) as (client, _):
+        listing = client.get("/mail/messages").json()["messages"][0]
+        detail = client.get(f"/mail/messages/{PHISH['id']}")
+    body = detail.json()
+    assert "body" not in listing  # the list shows previews only
+    assert "Dear customer" in body["body"] and body["body_truncated"] is False
+    assert "hxxp://198[.]51[.]100[.]7" in body["body"] and "[link goes to" in body["body"]
+    assert "http://" not in detail.text and "https://" not in detail.text
+    assert detail.headers["cache-control"] == "no-store"

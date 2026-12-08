@@ -6,9 +6,14 @@ from html.parser import HTMLParser
 _SKIP_TAGS = {"script", "style", "head", "title"}
 
 
+def _same_address(shown: str, target: str) -> bool:
+    return shown.strip().rstrip("/").lower() == target.strip().rstrip("/").lower()
+
+
 class _Extractor(HTMLParser):
-    def __init__(self) -> None:
+    def __init__(self, annotate_links: bool = False) -> None:
         super().__init__(convert_charrefs=True)
+        self.annotate_links = annotate_links
         self.text_parts: list[str] = []
         self.links: list[tuple[str, str]] = []  # (href, anchor text)
         self._skip_depth = 0
@@ -32,6 +37,10 @@ class _Extractor(HTMLParser):
         elif tag == "a" and self._current_href is not None:
             anchor = "".join(self._current_anchor).strip()
             self.links.append((self._current_href, anchor))
+            href = self._current_href
+            if self.annotate_links and href.lower().startswith(("http://", "https://")) and not _same_address(anchor, href):
+                # Show where the link really goes, next to the words that are displayed for it.
+                self.text_parts.append(f" [link goes to {href}]")
             self._current_href = None
             self._current_anchor = []
 
@@ -43,8 +52,8 @@ class _Extractor(HTMLParser):
             self._current_anchor.append(data)
 
 
-def _run(html: str) -> _Extractor:
-    parser = _Extractor()
+def _run(html: str, annotate_links: bool = False) -> _Extractor:
+    parser = _Extractor(annotate_links)
     try:
         parser.feed(html)
         parser.close()
@@ -53,8 +62,10 @@ def _run(html: str) -> _Extractor:
     return parser
 
 
-def html_to_text(html: str) -> str:
-    return "".join(_run(html).text_parts).strip()
+def html_to_text(html: str, annotate_links: bool = False) -> str:
+    """Inert text from HTML. With annotate_links, each link whose destination differs from its
+    displayed words is followed by "[link goes to ...]". Used for display only, never for analysis."""
+    return "".join(_run(html, annotate_links).text_parts).strip()
 
 
 def extract_html_links(html: str) -> list[tuple[str, str]]:

@@ -1,9 +1,12 @@
 """One entry point used by the API now, and by CSV import and the review queue later."""
 from __future__ import annotations
 
+import re
+
 from app.features import extract_signals
 from app.features.links import URL_RE, defang
 from app.models import classify
+from app.parsing.html_utils import html_to_text
 from app.parsing.message import Message
 
 REASONS = {
@@ -67,3 +70,25 @@ def preview_text(message: Message, length: int = 200) -> str:
     """Short inert preview. Any URL in the text is defanged so it cannot be clicked."""
     text = " ".join(message.body_text.split())[:length]
     return URL_RE.sub(lambda match: defang(match.group(0)), text)
+
+
+MAX_BODY_CHARS = 20_000
+_BLANK_LINES = re.compile(r"\n{3,}")
+# Control characters, and the bidirectional overrides that can make text read in a misleading order.
+_UNSAFE_CHARS = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]")
+
+
+def display_body(message: Message, limit: int = MAX_BODY_CHARS) -> tuple[str, bool]:
+    """The message as inert text for the reading pane. Returns (text, was_cut_short).
+
+    HTML has already been reduced to text (scripts and styles dropped). Links are defanged, and
+    control and direction-changing characters are removed.
+    """
+    # Prefer the HTML version (what Outlook shows) so the real link destinations can be shown. This also
+    # avoids repeating the same content when an email carries both a plain-text and an HTML version.
+    html_text = html_to_text(message.html_body, annotate_links=True) if message.html_body else ""
+    text = (html_text or message.text_body).replace("\r\n", "\n").replace("\r", "\n")
+    text = _UNSAFE_CHARS.sub("", text)
+    text = _BLANK_LINES.sub("\n\n", text).strip()
+    truncated = len(text) > limit
+    return URL_RE.sub(lambda match: defang(match.group(0)), text[:limit]), truncated

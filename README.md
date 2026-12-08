@@ -281,3 +281,15 @@ different kinds, click **Apply my calibration**. Verdicts in your inbox then use
 - **Retention:** `python scripts/purge_old_data.py` deletes reports and calibration labels older than
   `RETENTION_DAYS` (default 90) and records only the counts in the audit log. Schedule it nightly with Windows
   Task Scheduler, running the command in the project folder.
+
+## Reading the message
+
+Selecting an email in the inbox shows its text above the evidence (`GET /mail/messages/{id}` returns `body`
+and `body_truncated`). The list view still returns only a short preview.
+
+- Shown as **plain text**: HTML is reduced to text with scripts and styles dropped, so nothing in an email can run.
+- Links are **defanged** (`hxxp://example[.]com`) so they cannot be clicked by accident.
+- Control characters and text-direction overrides are removed, so a filename like `invoice<RTL>gpj.exe` cannot
+  be disguised.
+- Capped at 20,000 characters (the page says when text was cut). The text is read from Outlook when you open the
+  email and is not stored.
