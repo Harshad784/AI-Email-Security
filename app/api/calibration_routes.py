@@ -20,6 +20,7 @@ from app.api.deps import (
 )
 from app.api.mail_routes import _client, _graph_call
 from app.auth import MicrosoftAuth, Session
+from app.calibration_effect import summarize_effect
 from app.config import get_settings
 from app.db import CalibrationError, CalibrationStore, fit_for_user
 from app.models import model_version
@@ -47,7 +48,11 @@ def _message_ref(user_ref: str, source_id: str) -> str:
 
 
 def _status(store: CalibrationStore, user_ref: str) -> dict:
-    return {**store.status(user_ref, model_version()), "model_loaded": get_model() is not None}
+    return {
+        **store.status(user_ref, model_version()),
+        "model_loaded": get_model() is not None,
+        "model_version": model_version(),
+    }
 
 
 @router.get("/status")
@@ -80,6 +85,30 @@ def sample(
         "unlabeled_in_inbox": len(pool),
         "status": _status(store, ref),
     }
+
+
+@router.get("/preview")
+def preview(
+    limit: int = Query(25, ge=1, le=50),
+    session: Session = Depends(require_session),
+    auth: MicrosoftAuth = Depends(get_auth),
+    factory: Callable[[str], GraphClient] = Depends(get_graph_factory),
+    store: CalibrationStore = Depends(get_calibration_store),
+) -> dict:
+    """How the active calibration changes the verdicts on the user's latest emails. Nothing is stored."""
+    version = _require_model()
+    ref = user_ref_for(session)
+    calibrator = store.get_calibrator(ref, version)
+    if calibrator is None:
+        raise HTTPException(status_code=409, detail="You have no active calibration for the current model.")
+    source = GraphSource(_client(session, auth, factory))
+    messages = _graph_call(source.fetch, limit)
+    rows = [
+        {"id": m.source_id, "subject": m.subject, "from": m.from_raw,
+         "before": analyze_message(m), "after": analyze_message(m, calibrator)}
+        for m in messages
+    ]
+    return summarize_effect(rows)
 
 
 @router.post("/label")

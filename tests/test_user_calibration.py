@@ -139,3 +139,14 @@ def test_fit_output_matches_what_the_calibrator_does():
     calibrator = store.get_calibrator(USER, V1)
     row = np.array([[BIASED_NORMAL["legitimate"], BIASED_NORMAL["phishing"], BIASED_NORMAL["spam"]]])
     assert calibrator.apply(row)[0].argmax() == 0  # "legitimate" is the first label
+
+
+def test_status_says_which_model_a_calibration_was_made_for():
+    store = CalibrationStore()
+    _fill(store)
+    fit_for_user(store, USER, V1)
+    assert store.status(USER, V1)["fitted_for"] == V1 and not store.status(USER, V1)["outdated"]
+    after_retraining = store.status(USER, "baseline-0.1.0-ab12cd34")
+    assert after_retraining["fitted_for"] == V1 and after_retraining["outdated"] is True
+    assert after_retraining["active"] is False and after_retraining["labeled"] == 0
+    assert store.status(OTHER, V1)["fitted_for"] is None

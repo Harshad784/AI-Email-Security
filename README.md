@@ -293,3 +293,21 @@ and `body_truncated`). The list view still returns only a short preview.
   be disguised.
 - Capped at 20,000 characters (the page says when text was cut). The text is read from Outlook when you open the
   email and is not stored.
+
+## Model versions and calibration
+
+Every training run gets its own version, for example `baseline-0.1.0-3fa9c1d2`. The last part is derived from the
+training data (including corrections) and settings, so:
+
+- retraining on **different** data or settings gives a new version, and every user's calibration is marked
+  **Out of date** (the Calibrate page says so and shows both versions). Users label again;
+- repeating the **same** training (same data, same seed) gives the same version, and calibrations stay valid.
+
+After training, **restart the server**. It keeps the loaded model in memory.
+
+## Seeing what a calibration changed
+
+After **Apply my calibration**, the Calibrate page scores your 25 newest emails without and with the correction
+and shows the counts per verdict (before and after) and which emails changed (`GET /calibration/preview`).
+Nothing is stored. It shows how verdicts *moved*, not whether they are right, so spot-check a few of the
+changed emails yourself.

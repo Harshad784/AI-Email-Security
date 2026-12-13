@@ -163,3 +163,20 @@ def test_one_users_labels_do_not_affect_another_user():
         status = other.get("/calibration/status").json()
     assert status["labeled"] == 0 and status["active"] is False
     assert cal._conn.execute("SELECT COUNT(DISTINCT user_ref) FROM calibration_labels").fetchone()[0] == 1
+
+
+def test_preview_shows_what_the_calibration_changed_and_needs_an_active_one():
+    with api() as (client, _):
+        before_fit = client.get("/calibration/preview")
+        for i in range(14):
+            client.post("/calibration/label", json={"message_id": f"h{i}", "label": "legitimate"})
+        for i in range(10):
+            client.post("/calibration/label", json={"message_id": f"p{i}", "label": "phishing"})
+        client.post("/calibration/fit")
+        preview = client.get("/calibration/preview?limit=24")
+    assert before_fit.status_code == 409
+    body = preview.json()
+    assert preview.status_code == 200 and body["emails"] == 24
+    assert sum(body["before"].values()) == sum(body["after"].values()) == 24
+    assert set(body) == {"emails", "before", "after", "changed_count", "changed"}
+    assert preview.headers["cache-control"] == "no-store"
