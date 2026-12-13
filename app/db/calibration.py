@@ -115,6 +115,7 @@ class CalibrationStore:
             "can_fit": len(usable) >= MIN_LABELS and sum(1 for v in counts.values() if v) >= 2,
             "active": active,
             "fitted_at": saved["created_at"] if saved else None,
+            "fitted_for": saved["model_version"] if saved else None,
             "fitted_examples": saved["n_examples"] if saved else None,
             "outdated": bool(saved and not active),
         }
