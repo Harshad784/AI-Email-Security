@@ -134,3 +134,9 @@ main { padding: 16px 20px 40px; max-width: 1400px; margin: 0 auto; }
 .effect td:nth-child(n+2), .effect th:nth-child(n+2) { text-align: right; padding-right: 18px; }
 .changed { margin: 6px 0 12px; padding-left: 18px; }
 .changed li { margin: 4px 0; overflow-wrap: anywhere; }
+
+.banner { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  border-radius: var(--radius); padding: 10px 14px; margin-bottom: 12px; font-size: 14px; }
+.banner-warn { background: var(--review-bg); color: var(--review-text); }
+.banner-info { background: var(--unknown-bg); color: var(--unknown-text); }
+.banner .btn { color: var(--text); }

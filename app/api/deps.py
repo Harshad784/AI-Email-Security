@@ -80,5 +80,7 @@ def user_ref_for(session: Session) -> str:
 
 
 def user_calibrator_for(session: Session, store: CalibrationStore):
-    """This user's calibration, if one was fitted for the model that is loaded now."""
-    return store.get_calibrator(user_ref_for(session), model_version())
+    """The calibration to use for this user: their own if they made one for the loaded model, otherwise the
+    organization default if a reviewer published one, otherwise none."""
+    version = model_version()
+    return store.get_calibrator(user_ref_for(session), version) or store.get_org_calibrator(version)

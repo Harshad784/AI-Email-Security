@@ -139,7 +139,7 @@ def classify(signals: dict, message: Message | None = None, user_calibrator=None
         row = np.array([[probabilities[name] for name in LABELS]])
         corrected = user_calibrator.apply(row)[0]
         probabilities = {name: float(p) for name, p in zip(LABELS, corrected, strict=True)}
-        version += "+user"
+        version += "+" + (getattr(user_calibrator, "meta", None) or {}).get("source", "user")
     decision = review_decision(probabilities, rules["score"])
     label = decision["label"]
 
