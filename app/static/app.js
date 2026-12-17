@@ -28,7 +28,7 @@
     messages: [], inboxLoaded: false, inboxLoading: false,
     selectedId: null, detail: null, detailLoading: false, reportInfo: null,
     stats: null, queue: [], queueFilter: "open", selectedReport: null,
-    calib: { status: null, queue: [], loading: false, result: null },
+    calib: { status: null, queue: [], loading: false, result: null, effect: null, effectLoading: false },
   };
 
   // ---------- wording ----------
@@ -185,7 +185,19 @@
           h("span", { class: "small muted", text: when(message.received) }),
           h("span", { class: `badge ${verdict.cls}`, text: verdict.text }))));
     }
-    return h("div", {}, toolbar, h("div", { class: "layout" }, list, renderDetail()));
+    return h("div", {}, renderCalibBanner(), toolbar, h("div", { class: "layout" }, list, renderDetail()));
+  }
+
+  function renderCalibBanner() {
+    const status = state.calib.status;
+    if (!status || !status.model_loaded || status.using === "user") return null;
+    const org = status.using === "org";
+    return h("div", { class: `banner ${org ? "banner-info" : "banner-warn"}`, role: "note" },
+      h("span", { text: org
+        ? "You are using your organization's default calibration. Calibrate on your own mail for more accurate results."
+        : "Your results are not calibrated yet. The model was trained on other people's mail, so it may mark normal emails as spam or suspicious. Calibrating takes about two minutes." }),
+      h("button", { class: "btn", type: "button", text: "Calibrate",
+        onclick: () => { state.view = "calibrate"; loadCalibStatus(); render(); } }));
   }
 
   function chipsFrom(flags, dictionary) {
@@ -405,7 +417,7 @@
   async function loadMe() {
     try { state.me = await api("/auth/me"); } catch (error) { state.me = null; if (error.status !== 401) say(explain(error), true); }
     render();
-    if (state.me) loadInbox(false);
+    if (state.me) { loadInbox(false); loadCalibStatus(); }
   }
 
   async function loadInbox(force) {
@@ -494,7 +506,10 @@
       h("div", { class: "row" }, h("strong", { text: `${status.labeled} labeled` }),
         h("span", { class: `badge ${status.active ? "badge-ok" : "badge-unknown"}`, text: state_text })),
       h("div", { class: "bar", "aria-label": "Progress towards the minimum" }, fill),
-      h("div", { class: "small muted", text: `Normal ${counts.legitimate || 0} · Spam ${counts.spam || 0} · Phishing ${counts.phishing || 0}. At least ${status.min_labels} emails and two different kinds are needed.${status.stale_labels ? ` ${status.stale_labels} older labels no longer apply.` : ""}` })));
+      h("div", { class: "small muted", text: `Normal ${counts.legitimate || 0} · Spam ${counts.spam || 0} · Phishing ${counts.phishing || 0}. At least ${status.min_labels} emails and two different kinds are needed.${status.stale_labels ? ` ${status.stale_labels} older labels no longer apply.` : ""}` }),
+      h("div", { class: "small muted", text: `Current model: ${status.model_version}.${status.outdated ? ` Your calibration was made for ${status.fitted_for}, so it is not being used. Label again to calibrate the new model.` : ""}` })));
+
+    wrap.append(renderUsing(status));
 
     const current = calib.queue[0];
     const card = h("section", { class: "card detail" });
@@ -521,10 +536,72 @@
       h("button", { class: "btn", type: "button", text: "Remove my labels and calibration", onclick: resetCalibration })));
     if (calib.result) {
       actions.append(h("p", { class: "small", text: `Applied to ${calib.result.examples} labeled emails. Before: ${percent(calib.result.accuracy_before)} matched your labels. After: ${percent(calib.result.accuracy_after)}.` }),
-        h("p", { class: "small muted", text: `${calib.result.note} Open the inbox to see the new verdicts.` }));
+        h("p", { class: "small muted", text: calib.result.note }));
     }
     wrap.append(actions);
+    if (status.active) wrap.append(renderEffect());
     return wrap;
+  }
+
+  function renderUsing(status) {
+    const using = { user: "your own calibration", org: "your organization's default calibration" }[status.using] || "no calibration";
+    const card = h("section", { class: "card" },
+      h("div", { class: "row" }, h("strong", { text: "Currently using:" }), h("span", { id: "using", text: using })));
+    const org = status.org || {};
+    if (org.exists) {
+      card.append(h("div", { class: "small muted", text: org.active
+        ? `Organization default: published ${when(org.created_at)} from ${org.n_examples} labeled emails.`
+        : "The organization default was made for an older model, so it is not being used." }));
+    }
+    if (state.me && state.me.is_reviewer) {
+      card.append(h("div", { class: "row" },
+        h("button", { class: "btn", type: "button", id: "publish-org", disabled: !status.active,
+          text: "Publish my calibration as the organization default", onclick: publishOrg }),
+        org.exists ? h("button", { class: "btn", type: "button", id: "remove-org", text: "Remove the organization default", onclick: removeOrg }) : null),
+        h("div", { class: "small muted", text: "Publishing shares only your three correction numbers, no emails, labels or scores. It applies to every user who has no calibration of their own." }));
+    }
+    return card;
+  }
+
+  async function orgAction(path, method, done) {
+    try {
+      state.calib.status = await api(path, { method });
+      state.calib.effect = null; inboxIsStale(); say(done);
+    } catch (error) { handle(error); }
+    render();
+  }
+  const publishOrg = () => orgAction("/calibration/org/publish", "POST", "Published as the organization default.");
+  const removeOrg = () => orgAction("/calibration/org", "DELETE", "Organization default removed.");
+
+  const VERDICT_NAMES = { phishing: "Likely phishing", review: "Needs review", spam: "Looks like spam", legitimate: "No strong signs" };
+
+  function renderEffect() {
+    const calib = state.calib, effect = calib.effect;
+    const card = h("section", { class: "card" }, h("h2", { text: "What it changed in your latest emails" }));
+    if (calib.effectLoading) { card.append(h("div", { class: "small muted", text: "Checking your latest emails…" })); return card; }
+    if (!effect) {
+      card.append(h("button", { class: "btn", type: "button", text: "Show the effect on my latest emails", onclick: loadEffect }));
+      return card;
+    }
+    const table = h("table", { class: "effect" }, h("thead", {}, h("tr", {}, h("th", { text: "Verdict" }), h("th", { text: "Before" }), h("th", { text: "After" }))),
+      h("tbody", {}, Object.keys(VERDICT_NAMES).map((key) => h("tr", {}, h("td", { text: VERDICT_NAMES[key] }),
+        h("td", { text: String(effect.before[key]) }), h("td", { text: String(effect.after[key]) })))));
+    card.append(h("div", { class: "small muted", text: `Your ${effect.emails} newest emails, scored without and with your calibration. Nothing is stored.` }), table);
+    if (!effect.changed_count) card.append(h("p", { class: "small", text: "No email changed its verdict." }));
+    else {
+      card.append(h("p", { class: "small", text: `${effect.changed_count} email${effect.changed_count === 1 ? "" : "s"} changed${effect.changed_count > effect.changed.length ? ` (showing ${effect.changed.length})` : ""}:` }),
+        h("ul", { class: "changed" }, effect.changed.map((item) => h("li", {},
+          h("span", { text: item.subject || "(no subject)" }), " ",
+          h("span", { class: "muted small", text: `${VERDICT_NAMES[item.before]} → ${VERDICT_NAMES[item.after]}` })))));
+    }
+    card.append(h("button", { class: "btn", type: "button", text: "Check again", onclick: loadEffect }));
+    return card;
+  }
+
+  async function loadEffect() {
+    state.calib.effectLoading = true; render();
+    try { state.calib.effect = await api("/calibration/preview?limit=25"); } catch (error) { handle(error); }
+    state.calib.effectLoading = false; render();
   }
 
   async function loadCalibStatus() {
@@ -555,15 +632,16 @@
   async function applyCalibration() {
     try {
       const data = await api("/calibration/fit", { method: "POST" });
-      state.calib.result = data.result; state.calib.status = data.status; inboxIsStale();
+      state.calib.result = data.result; state.calib.status = data.status; state.calib.effect = null; inboxIsStale();
       say("Calibration applied.");
     } catch (error) { handle(error); }
     render();
+    if (state.calib.status && state.calib.status.active) loadEffect();
   }
   async function resetCalibration() {
     try {
       state.calib.status = await api("/calibration/reset", { method: "DELETE" });
-      state.calib.queue = []; state.calib.result = null; inboxIsStale();
+      state.calib.queue = []; state.calib.result = null; state.calib.effect = null; inboxIsStale();
       say("Your labels and calibration were removed.");
     } catch (error) { handle(error); }
     render();

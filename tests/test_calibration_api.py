@@ -163,3 +163,80 @@ def test_one_users_labels_do_not_affect_another_user():
         status = other.get("/calibration/status").json()
     assert status["labeled"] == 0 and status["active"] is False
     assert cal._conn.execute("SELECT COUNT(DISTINCT user_ref) FROM calibration_labels").fetchone()[0] == 1
+
+
+def test_preview_shows_what_the_calibration_changed_and_needs_an_active_one():
+    with api() as (client, _):
+        before_fit = client.get("/calibration/preview")
+        for i in range(14):
+            client.post("/calibration/label", json={"message_id": f"h{i}", "label": "legitimate"})
+        for i in range(10):
+            client.post("/calibration/label", json={"message_id": f"p{i}", "label": "phishing"})
+        client.post("/calibration/fit")
+        preview = client.get("/calibration/preview?limit=24")
+    assert before_fit.status_code == 409
+    body = preview.json()
+    assert preview.status_code == 200 and body["emails"] == 24
+    assert sum(body["before"].values()) == sum(body["after"].values()) == 24
+    assert set(body) == {"emails", "before", "after", "changed_count", "changed"}
+    assert preview.headers["cache-control"] == "no-store"
+
+
+def _calibrate_fully(client):
+    for i in range(14):
+        client.post("/calibration/label", json={"message_id": f"h{i}", "label": "legitimate"})
+    for i in range(10):
+        client.post("/calibration/label", json={"message_id": f"p{i}", "label": "phishing"})
+    return client.post("/calibration/fit")
+
+
+def _second_user(name="sam@example.com"):
+    other = TestClient(app, follow_redirects=False)
+    session = app.dependency_overrides[deps.get_sessions]().create()
+    session.user = {"name": name, "username": name, "account_type": "work"}
+    other.cookies.set(deps.SESSION_COOKIE, session.id)
+    return other
+
+
+def test_status_says_whether_you_use_your_own_calibration_the_default_or_none():
+    with api() as (client, _):
+        assert client.get("/calibration/status").json()["using"] == "none"
+        _calibrate_fully(client)
+        status = client.get("/calibration/status").json()
+    assert status["using"] == "user" and status["org"]["exists"] is False
+
+
+def test_reviewers_publish_a_default_that_users_without_their_own_receive():
+    with mock.patch.dict(os.environ, {"REVIEWER_USERNAMES": USER}):
+        with api() as (client, _):
+            before = client.post("/calibration/org/publish")  # nothing to publish yet
+            _calibrate_fully(client)
+            published = client.post("/calibration/org/publish")
+            other = _second_user()
+            other_status = other.get("/calibration/status").json()
+            other_version = other.get("/mail/messages?limit=24").json()["messages"][0]["analysis"]["model_version"]
+            own_version = client.get("/mail/messages?limit=24").json()["messages"][0]["analysis"]["model_version"]
+            removed = client.delete("/calibration/org")
+            after = other.get("/calibration/status").json()
+    assert before.status_code == 422 and published.status_code == 200
+    assert published.json()["org"]["exists"] and published.json()["org"]["active"]
+    assert other_status["using"] == "org" and other_status["labeled"] == 0
+    assert other_version.endswith("+org") and own_version.endswith("+user")  # your own always wins
+    assert removed.status_code == 200 and after["using"] == "none"
+
+
+def test_only_reviewers_can_publish_or_remove_the_default():
+    with mock.patch.dict(os.environ, {"REVIEWER_USERNAMES": "someone.else@example.com"}):
+        with api() as (client, _):
+            _calibrate_fully(client)
+            assert client.post("/calibration/org/publish").status_code == 403
+            assert client.delete("/calibration/org").status_code == 403
+
+
+def test_preview_works_for_a_user_on_the_organization_default():
+    with mock.patch.dict(os.environ, {"REVIEWER_USERNAMES": USER}):
+        with api() as (client, _):
+            _calibrate_fully(client)
+            client.post("/calibration/org/publish")
+            preview = _second_user().get("/calibration/preview?limit=24")
+    assert preview.status_code == 200 and preview.json()["emails"] == 24

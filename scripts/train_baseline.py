@@ -30,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from sklearn.model_selection import train_test_split  # noqa: E402
 
-from app.models.baseline import LABELS, save_model, train_model  # noqa: E402
+from app.models.baseline import BASELINE_VERSION, LABELS, save_model, train_model  # noqa: E402
 from app.models.data import read_labeled_csv, read_labeled_rows  # noqa: E402
 from app.models.evaluation import evaluate  # noqa: E402
 
@@ -41,6 +41,15 @@ def file_sha256(path: Path) -> str:
         for chunk in iter(lambda: handle.read(1 << 20), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def model_version_for(meta: dict) -> str:
+    """A version that changes whenever the training data or settings change, and stays the same when
+    they do not. A calibration is tied to this id, so retraining on different data marks it out of date,
+    while repeating the same training (same data, same seed) leaves it valid."""
+    keys = ("data_sha256", "feedback_sha256", "feedback_weight", "seed", "test_size", "min_df", "holdout_source")
+    digest = hashlib.sha256(json.dumps({k: meta.get(k) for k in keys}, sort_keys=True).encode()).hexdigest()
+    return f"{BASELINE_VERSION}-{digest[:8]}"
 
 
 def run_training(
@@ -105,6 +114,7 @@ def run_training(
     model = train_model(
         x_train, y_train, seed=seed, min_df=min_df, meta=meta,
         sample_weight=weights if n_feedback else None,
+        version=model_version_for(meta),
     )
     save_model(model, out)
 

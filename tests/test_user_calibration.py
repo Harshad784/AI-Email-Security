@@ -139,3 +139,65 @@ def test_fit_output_matches_what_the_calibrator_does():
     calibrator = store.get_calibrator(USER, V1)
     row = np.array([[BIASED_NORMAL["legitimate"], BIASED_NORMAL["phishing"], BIASED_NORMAL["spam"]]])
     assert calibrator.apply(row)[0].argmax() == 0  # "legitimate" is the first label
+
+
+def test_status_says_which_model_a_calibration_was_made_for():
+    store = CalibrationStore()
+    _fill(store)
+    fit_for_user(store, USER, V1)
+    assert store.status(USER, V1)["fitted_for"] == V1 and not store.status(USER, V1)["outdated"]
+    after_retraining = store.status(USER, "baseline-0.1.0-ab12cd34")
+    assert after_retraining["fitted_for"] == V1 and after_retraining["outdated"] is True
+    assert after_retraining["active"] is False and after_retraining["labeled"] == 0
+    assert store.status(OTHER, V1)["fitted_for"] is None
+
+
+def test_a_reviewer_can_publish_their_calibration_as_the_organization_default():
+    store = CalibrationStore()
+    _fill(store)
+    fit_for_user(store, USER, V1)
+    assert store.org_status(V1) == {"exists": False, "active": False, "outdated": False,
+                                    "created_at": None, "n_examples": None}
+    store.publish_org(USER, V1)
+
+    status = store.org_status(V1)
+    assert status["exists"] and status["active"] and status["n_examples"] == 32
+    org = store.get_org_calibrator(V1)
+    assert org.meta["source"] == "org" and org.bias == store.get_calibrator(USER, V1).bias
+    assert store.get_calibrator(OTHER, V1) is None  # others have no personal one, so they fall back to this
+    assert store.get_org_calibrator(V2) is None and store.org_status(V2)["outdated"] is True  # a new model needs a new default
+
+
+def test_publishing_needs_an_active_personal_calibration_and_can_be_removed():
+    store = CalibrationStore()
+    try:
+        store.publish_org(USER, V1)
+    except CalibrationError as exc:
+        assert "own calibration" in str(exc)
+    else:
+        raise AssertionError("expected CalibrationError")
+    _fill(store)
+    fit_for_user(store, USER, V1)
+    store.publish_org(USER, V1)
+    store.remove_org()
+    assert store.get_org_calibrator(V1) is None and store.org_status(V1)["exists"] is False
+
+
+def test_only_the_correction_numbers_are_shared_not_labels_or_scores():
+    store = CalibrationStore()
+    _fill(store)
+    fit_for_user(store, USER, V1)
+    store.publish_org(USER, V1)
+    columns = [r[1] for r in store._conn.execute("PRAGMA table_info(org_calibration)")]
+    assert columns == ["id", "created_at", "created_by_ref", "model_version", "n_examples", "bias_json"]
+    assert store.get_calibrator(USER, V1).meta["source"] == "user"
+
+
+def test_the_model_version_says_which_calibration_was_used():
+    message = load("ham_meeting.eml")
+    with mock.patch.object(classifier, "get_model", return_value=FixedModel()):
+        org = analyze_message(message, Calibrator("bias", bias=[1.0, 0.0, 0.0], meta={"source": "org"}))
+        own = analyze_message(message, Calibrator("bias", bias=[1.0, 0.0, 0.0], meta={"source": "user"}))
+        bare = analyze_message(message, Calibrator("bias", bias=[1.0, 0.0, 0.0]))
+    assert org["model_version"].endswith("+org") and own["model_version"].endswith("+user")
+    assert bare["model_version"].endswith("+user")  # the default

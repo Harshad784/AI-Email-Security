@@ -132,3 +132,25 @@ def test_holdout_source_validates_only_on_the_held_out_source():
             assert "missing" in str(exc)
         else:
             raise AssertionError("expected SystemExit for an unknown source")
+
+
+def test_each_training_run_gets_a_version_that_follows_the_data_and_settings():
+    texts, labels = _base()
+    rows = [{"source": "t", "label": y, "sender": "", "subject": "", "body": x, "content_hash": str(i)}
+            for i, (x, y) in enumerate(zip(texts, labels, strict=True))]
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        _write(tmp / "merged.csv", rows)
+        _write(tmp / "feedback.csv", [{"source": "feedback", "label": "legitimate", "sender": "", "subject": "",
+                                       "body": f"{NOTICE} v{i}", "content_hash": f"fb{i}"} for i in range(10)])
+        first = run_training(tmp / "merged.csv", tmp / "a.joblib", tmp / "a.json", min_df=1)
+        same = run_training(tmp / "merged.csv", tmp / "b.joblib", tmp / "b.json", min_df=1)
+        run_training(tmp / "merged.csv", tmp / "c.joblib", tmp / "c.json", min_df=1, seed=7)
+        run_training(tmp / "merged.csv", tmp / "d.joblib", tmp / "d.json", min_df=1,
+                                     feedback=tmp / "feedback.csv")
+        versions = [load_model(tmp / f"{n}.joblib").version for n in "abcd"]
+    assert first["model_version"] == versions[0]
+    assert versions[0] == versions[1]  # same data and settings: the same model, so a calibration stays valid
+    assert len({versions[0], versions[2], versions[3]}) == 3  # a different seed or new data: a new model
+    assert all(v.startswith("baseline-0.1.0-") and len(v.split("-")[-1]) == 8 for v in versions)
+    assert same["per_class"] == first["per_class"]

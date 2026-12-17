@@ -36,6 +36,14 @@ CREATE TABLE IF NOT EXISTS calibration_labels (
     created_at    TEXT NOT NULL,
     PRIMARY KEY (user_ref, message_ref)
 );
+CREATE TABLE IF NOT EXISTS org_calibration (
+    id             INTEGER PRIMARY KEY CHECK (id = 1),
+    created_at     TEXT NOT NULL,
+    created_by_ref TEXT NOT NULL,
+    model_version  TEXT NOT NULL,
+    n_examples     INTEGER NOT NULL,
+    bias_json      TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS user_calibrations (
     user_ref          TEXT PRIMARY KEY,
     created_at        TEXT NOT NULL,
@@ -115,6 +123,7 @@ class CalibrationStore:
             "can_fit": len(usable) >= MIN_LABELS and sum(1 for v in counts.values() if v) >= 2,
             "active": active,
             "fitted_at": saved["created_at"] if saved else None,
+            "fitted_for": saved["model_version"] if saved else None,
             "fitted_examples": saved["n_examples"] if saved else None,
             "outdated": bool(saved and not active),
         }
@@ -137,7 +146,42 @@ class CalibrationStore:
             ).fetchone()
         if row is None or row["model_version"] != model_version:
             return None
-        return Calibrator("bias", bias=json.loads(row["bias_json"]), meta={"n_examples": row["n_examples"]})
+        return Calibrator("bias", bias=json.loads(row["bias_json"]), meta={"n_examples": row["n_examples"], "source": "user"})
+
+    # ---------- organization default ----------
+    def publish_org(self, user_ref: str, model_version: str) -> None:
+        """Publish this user's active calibration as the default for everyone who has none of their own.
+        Only the three correction numbers are shared. No email, label or score leaves the user's account."""
+        calibrator = self.get_calibrator(user_ref, model_version)
+        if calibrator is None:
+            raise CalibrationError("Apply your own calibration for the current model first.")
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO org_calibration (id, created_at, created_by_ref, model_version,"
+                " n_examples, bias_json) VALUES (1, ?, ?, ?, ?, ?)",
+                (self._clock(), user_ref, model_version, calibrator.meta["n_examples"], json.dumps(calibrator.bias)),
+            )
+
+    def get_org_calibrator(self, model_version: str) -> Calibrator | None:
+        with self._lock:
+            row = self._conn.execute("SELECT model_version, bias_json, n_examples FROM org_calibration WHERE id = 1").fetchone()
+        if row is None or row["model_version"] != model_version:
+            return None
+        return Calibrator("bias", bias=json.loads(row["bias_json"]),
+                          meta={"n_examples": row["n_examples"], "source": "org"})
+
+    def org_status(self, model_version: str) -> dict:
+        with self._lock:
+            row = self._conn.execute("SELECT created_at, model_version, n_examples FROM org_calibration WHERE id = 1").fetchone()
+        if row is None:
+            return {"exists": False, "active": False, "outdated": False, "created_at": None, "n_examples": None}
+        active = row["model_version"] == model_version
+        return {"exists": True, "active": active, "outdated": not active,
+                "created_at": row["created_at"], "n_examples": row["n_examples"]}
+
+    def remove_org(self) -> None:
+        with self._lock, self._conn:
+            self._conn.execute("DELETE FROM org_calibration WHERE id = 1")
 
     def purge_labels_older_than(self, days: int) -> int:
         """Delete labels older than `days`. Fitted corrections stay until the user removes them."""

@@ -111,6 +111,7 @@ def train_model(
     max_features: int = 100_000,
     meta: dict | None = None,
     sample_weight: list[float] | None = None,
+    version: str | None = None,
 ) -> TrainedModel:
     unknown = set(labels) - set(LABELS)
     if unknown:
@@ -124,7 +125,7 @@ def train_model(
         pipeline.fit(texts, labels)
     else:
         pipeline.fit(texts, labels, clf__sample_weight=sample_weight)
-    return TrainedModel(pipeline=pipeline, version=BASELINE_VERSION, seed=seed, meta=meta or {})
+    return TrainedModel(pipeline=pipeline, version=version or BASELINE_VERSION, seed=seed, meta=meta or {})
 
 
 def save_model(model: TrainedModel, path: str | Path) -> None:

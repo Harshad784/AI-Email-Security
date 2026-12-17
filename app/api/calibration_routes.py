@@ -15,11 +15,14 @@ from app.api.deps import (
     get_auth,
     get_calibration_store,
     get_graph_factory,
+    require_reviewer,
     require_session,
+    user_calibrator_for,
     user_ref_for,
 )
 from app.api.mail_routes import _client, _graph_call
 from app.auth import MicrosoftAuth, Session
+from app.calibration_effect import summarize_effect
 from app.config import get_settings
 from app.db import CalibrationError, CalibrationStore, fit_for_user
 from app.models import model_version
@@ -47,7 +50,16 @@ def _message_ref(user_ref: str, source_id: str) -> str:
 
 
 def _status(store: CalibrationStore, user_ref: str) -> dict:
-    return {**store.status(user_ref, model_version()), "model_loaded": get_model() is not None}
+    version = model_version()
+    personal = store.status(user_ref, version)
+    org = store.org_status(version)
+    return {
+        **personal,
+        "model_loaded": get_model() is not None,
+        "model_version": version,
+        "org": org,
+        "using": "user" if personal["active"] else "org" if org["active"] else "none",
+    }
 
 
 @router.get("/status")
@@ -80,6 +92,29 @@ def sample(
         "unlabeled_in_inbox": len(pool),
         "status": _status(store, ref),
     }
+
+
+@router.get("/preview")
+def preview(
+    limit: int = Query(25, ge=1, le=50),
+    session: Session = Depends(require_session),
+    auth: MicrosoftAuth = Depends(get_auth),
+    factory: Callable[[str], GraphClient] = Depends(get_graph_factory),
+    store: CalibrationStore = Depends(get_calibration_store),
+) -> dict:
+    """How the active calibration changes the verdicts on the user's latest emails. Nothing is stored."""
+    _require_model()
+    calibrator = user_calibrator_for(session, store)
+    if calibrator is None:
+        raise HTTPException(status_code=409, detail="You have no active calibration for the current model.")
+    source = GraphSource(_client(session, auth, factory))
+    messages = _graph_call(source.fetch, limit)
+    rows = [
+        {"id": m.source_id, "subject": m.subject, "from": m.from_raw,
+         "before": analyze_message(m), "after": analyze_message(m, calibrator)}
+        for m in messages
+    ]
+    return summarize_effect(rows)
 
 
 @router.post("/label")
@@ -119,3 +154,25 @@ def reset(session: Session = Depends(require_session), store: CalibrationStore =
     ref = user_ref_for(session)
     store.reset(ref)
     return _status(store, ref)
+
+
+@router.post("/org/publish")
+def publish_org(
+    session: Session = Depends(require_reviewer), store: CalibrationStore = Depends(get_calibration_store)
+) -> dict:
+    """Reviewers only: make your active calibration the default for users who have none of their own."""
+    version = _require_model()
+    ref = user_ref_for(session)
+    try:
+        store.publish_org(ref, version)
+    except CalibrationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return _status(store, ref)
+
+
+@router.delete("/org")
+def remove_org(
+    session: Session = Depends(require_reviewer), store: CalibrationStore = Depends(get_calibration_store)
+) -> dict:
+    store.remove_org()
+    return _status(store, user_ref_for(session))
