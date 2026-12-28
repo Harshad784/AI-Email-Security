@@ -13,6 +13,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 
+class SessionLimitError(Exception):
+    """Too many sessions are open at once. Sign-in attempts are dropped first; signed-in users never are."""
+
+
 @dataclass
 class Session:
     id: str
@@ -23,8 +27,16 @@ class Session:
 
 
 class SessionStore:
-    def __init__(self, ttl_seconds: int = 8 * 3600, clock: Callable[[], float] = time.time):
+    def __init__(
+        self,
+        ttl_seconds: int = 8 * 3600,
+        clock: Callable[[], float] = time.time,
+        max_sessions: int = 10_000,
+        pending_ttl_seconds: int = 15 * 60,
+    ):
         self._ttl = ttl_seconds
+        self._pending_ttl = min(pending_ttl_seconds, ttl_seconds)  # a sign-in attempt must finish quickly
+        self._max = max_sessions
         self._clock = clock
         self._sessions: dict[str, Session] = {}
         self._lock = threading.Lock()
@@ -32,9 +44,27 @@ class SessionStore:
     def _new_id(self) -> str:
         return secrets.token_urlsafe(32)
 
+    def _make_room(self) -> None:
+        """Called with the lock held when the store is full."""
+        now = self._clock()
+        for sid in [sid for sid, s in self._sessions.items() if s.expires_at <= now]:
+            del self._sessions[sid]
+        if len(self._sessions) < self._max:
+            return
+        # Still full: drop the oldest sign-in attempts (no user yet) before touching signed-in people.
+        for sid in [sid for sid, s in self._sessions.items() if s.user is None]:
+            del self._sessions[sid]
+            if len(self._sessions) < self._max:
+                return
+        raise SessionLimitError("Too many open sessions")
+
     def create(self) -> Session:
-        session = Session(id=self._new_id(), expires_at=self._clock() + self._ttl)
+        """A new session for a sign-in attempt. It lives only a few minutes unless sign-in completes
+        (rotate() then gives it the full lifetime)."""
         with self._lock:
+            if len(self._sessions) >= self._max:
+                self._make_room()
+            session = Session(id=self._new_id(), expires_at=self._clock() + self._pending_ttl)
             self._sessions[session.id] = session
         return session
 

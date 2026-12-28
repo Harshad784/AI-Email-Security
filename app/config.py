@@ -19,6 +19,9 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
+DEFAULT_HASH_SECRET = "change-me-in-production"
+
+
 @dataclass(frozen=True)
 class Settings:
     # Attachments are off by default. Even when on, v1 only records metadata
@@ -41,7 +44,7 @@ class Settings:
     database_path: str = "data/review.sqlite"
     reviewer_usernames: str = ""  # comma-separated Microsoft usernames allowed to review
     feedback_text_chars: int = 2000  # redacted text kept per report for retraining (0 = keep none)
-    report_hash_secret: str = "change-me-in-production"
+    report_hash_secret: str = DEFAULT_HASH_SECRET
     allow_self_review: bool = True  # set ALLOW_SELF_REVIEW=false so reviewers cannot resolve their own reports
     retention_days: int = 90  # scripts/purge_old_data.py deletes reports older than this
 
@@ -76,7 +79,15 @@ def get_settings() -> Settings:
         database_path=os.environ.get("DATABASE_PATH", "data/review.sqlite").strip(),
         reviewer_usernames=os.environ.get("REVIEWER_USERNAMES", "").strip(),
         feedback_text_chars=_env_int("FEEDBACK_TEXT_CHARS", 2000),
-        report_hash_secret=os.environ.get("REPORT_HASH_SECRET", "change-me-in-production"),
+        report_hash_secret=os.environ.get("REPORT_HASH_SECRET", DEFAULT_HASH_SECRET),
         allow_self_review=_env_bool("ALLOW_SELF_REVIEW", True),
         retention_days=_env_int("RETENTION_DAYS", 90),
     )
+
+
+def production_problems(settings: Settings) -> list[str]:
+    """Setup mistakes that are unsafe once real users sign in."""
+    problems = []
+    if settings.report_hash_secret == DEFAULT_HASH_SECRET:
+        problems.append("REPORT_HASH_SECRET is still the default value, so anyone could recompute the hashed references.")
+    return problems

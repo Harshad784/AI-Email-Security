@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
 from app.api.deps import SESSION_COOKIE, get_auth, get_sessions, is_reviewer, require_session
-from app.auth import AuthError, MicrosoftAuth, Session, SessionStore
+from app.auth import AuthError, MicrosoftAuth, Session, SessionLimitError, SessionStore
 from app.config import get_settings
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -27,7 +27,10 @@ def _set_cookie(response: Response, session: Session) -> None:
 def login(
     auth: MicrosoftAuth = Depends(get_auth), sessions: SessionStore = Depends(get_sessions)
 ) -> RedirectResponse:
-    session = sessions.create()
+    try:
+        session = sessions.create()
+    except SessionLimitError as exc:
+        raise HTTPException(status_code=503, detail="Too many sign-ins in progress. Try again in a few minutes.") from exc
     try:
         url = auth.start_login(session)
     except AuthError as exc:

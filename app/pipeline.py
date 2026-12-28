@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 
+from app.explain import explain
 from app.features import extract_signals
 from app.features.links import URL_RE, defang
 from app.models import classify
@@ -63,7 +64,9 @@ def build_summary(result: dict) -> str:
 def analyze_message(message: Message, calibrator=None) -> dict:
     signals = extract_signals(message)
     result = classify(signals, message, calibrator)
-    return {**result, "summary": build_summary(result), **signals}
+    full = {**result, "summary": build_summary(result), **signals}
+    full["explanation"] = explain(full)  # two plain-language lines for the inbox
+    return full
 
 
 def preview_text(message: Message, length: int = 200) -> str:

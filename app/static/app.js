@@ -24,7 +24,7 @@
 
   // ---------- state ----------
   const state = {
-    me: null, view: "inbox", limit: 25, folder: "inbox",
+    me: null, booting: true, view: "inbox", limit: 25, folder: "inbox",
     messages: [], inboxLoaded: false, inboxLoading: false,
     selectedId: null, detail: null, detailLoading: false, reportInfo: null,
     stats: null, queue: [], queueFilter: "open", selectedReport: null,
@@ -75,6 +75,18 @@
     if (analysis.label === "phishing") return { text: "Likely phishing", cls: "badge-phishing", headline: "Likely phishing" };
     if (analysis.label === "spam") return { text: "Looks like spam", cls: "badge-spam", headline: "Looks like spam" };
     return { text: "No strong signs", cls: "badge-ok", headline: "No strong signs of phishing" };
+  }
+
+  function loadingBar(label) {
+    return h("div", { class: "loading", role: "progressbar", "aria-label": label, "aria-busy": "true" }, h("span"));
+  }
+
+  // Two plain-language lines written by the server (what it looks like, and why).
+  function explanationLines(analysis) {
+    if (!analysis) return [h("div", { text: "This email could not be analyzed." })];
+    const e = analysis.explanation;
+    if (e) return [h("div", { text: e.line1 }), h("div", { text: e.line2 })];
+    return [h("div", { text: analysis.summary })];
   }
 
   function when(iso) {
@@ -180,12 +192,18 @@
         h("div", { class: "item-top" },
           h("div", { class: "item-subject", text: message.subject || "(no subject)" })),
         h("div", { class: "item-from", text: shortSender(message.from) }),
-        h("div", { class: "item-preview", text: message.preview || "" }),
+        message.analysis && message.analysis.explanation
+          ? h("div", { class: "item-explain" }, h("div", { text: message.analysis.explanation.line1 }),
+              h("div", { class: "muted", text: message.analysis.explanation.line2 }))
+          : h("div", { class: "item-preview", text: message.preview || "" }),
         h("div", { class: "item-meta" },
           h("span", { class: "small muted", text: when(message.received) }),
           h("span", { class: `badge ${verdict.cls}`, text: verdict.text }))));
     }
-    return h("div", {}, renderCalibBanner(), toolbar, h("div", { class: "layout" }, list, renderDetail()));
+    const loading = state.inboxLoading ? h("div", { class: "card loading-card" }, loadingBar("Loading your emails"),
+      h("div", { class: "small muted", text: state.messages.length ? "Refreshing your emails…"
+        : "Reading your latest emails and checking each one. This can take 10 to 20 seconds." })) : null;
+    return h("div", {}, renderCalibBanner(), toolbar, loading, h("div", { class: "layout" }, list, renderDetail()));
   }
 
   function renderCalibBanner() {
@@ -223,8 +241,7 @@
       h("div", { class: "muted small", text: `From ${summary.from} · ${when(summary.received)}` }));
 
     box.append(h("div", { class: `verdict ${verdict.cls}` },
-      h("strong", { text: verdict.headline }),
-      h("div", { text: analysis ? analysis.summary : "This email could not be analyzed." })));
+      h("strong", { text: verdict.headline }), explanationLines(analysis)));
 
     if (analysis && analysis.probabilities) {
       const bars = h("div", { class: "bars", "aria-label": "Model confidence" });
@@ -238,7 +255,7 @@
     }
 
     box.append(renderBody(detail));
-    if (state.detailLoading && !detail) box.append(h("div", { class: "muted small", text: "Loading the evidence…" }));
+    if (state.detailLoading && !detail) box.append(loadingBar("Loading the evidence"), h("div", { class: "muted small", text: "Loading the evidence…" }));
     if (detail) box.append(renderPanels(detail.analysis));
     box.append(renderReport(summary));
     return box;
@@ -415,7 +432,9 @@
 
   // ---------- actions ----------
   async function loadMe() {
+    render();
     try { state.me = await api("/auth/me"); } catch (error) { state.me = null; if (error.status !== 401) say(explain(error), true); }
+    state.booting = false;
     render();
     if (state.me) { loadInbox(false); loadCalibStatus(); }
   }
@@ -578,7 +597,7 @@
   function renderEffect() {
     const calib = state.calib, effect = calib.effect;
     const card = h("section", { class: "card" }, h("h2", { text: "What it changed in your latest emails" }));
-    if (calib.effectLoading) { card.append(h("div", { class: "small muted", text: "Checking your latest emails…" })); return card; }
+    if (calib.effectLoading) { card.append(loadingBar("Checking your latest emails"), h("div", { class: "small muted", text: "Checking your latest emails…" })); return card; }
     if (!effect) {
       card.append(h("button", { class: "btn", type: "button", text: "Show the effect on my latest emails", onclick: loadEffect }));
       return card;
@@ -651,6 +670,10 @@
   function render() {
     renderNav();
     const view = $("#view");
+    if (state.booting) {
+      view.replaceChildren(h("section", { class: "card hero" }, loadingBar("Signing you in"), h("p", { text: "Signing you in…" })));
+      return;
+    }
     if (!state.me) { view.replaceChildren(renderSignedOut()); return; }
     if (state.view === "calibrate") { view.replaceChildren(renderCalibrate()); return; }
     view.replaceChildren(state.view === "review" && state.me.is_reviewer ? renderReview() : renderInbox());
