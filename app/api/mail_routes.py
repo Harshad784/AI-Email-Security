@@ -41,6 +41,7 @@ COMPACT_KEYS = (
     "model_version",
     "model_only",
     "review_reasons",
+    "explanation",
 )
 
 

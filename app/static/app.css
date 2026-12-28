@@ -140,3 +140,13 @@ main { padding: 16px 20px 40px; max-width: 1400px; margin: 0 auto; }
 .banner-warn { background: var(--review-bg); color: var(--review-text); }
 .banner-info { background: var(--unknown-bg); color: var(--unknown-text); }
 .banner .btn { color: var(--text); }
+
+.loading { position: relative; height: 5px; background: var(--line); border-radius: 3px; overflow: hidden; margin: 6px 0 8px; }
+.loading span { position: absolute; top: 0; bottom: 0; width: 38%; background: var(--accent); border-radius: 3px;
+  animation: loading-slide 1.2s ease-in-out infinite; }
+@keyframes loading-slide { 0% { left: -40%; } 100% { left: 102%; } }
+@media (prefers-reduced-motion: reduce) { .loading span { animation: none; width: 100%; opacity: .45; } }
+.loading-card { margin-bottom: 12px; padding: 10px 14px; }
+.item-explain { font-size: 13px; margin-top: 2px; overflow-wrap: anywhere; }
+.item-explain .muted { margin-top: 1px; }
+.verdict div + div { margin-top: 2px; }
