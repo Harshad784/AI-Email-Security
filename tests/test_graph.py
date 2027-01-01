@@ -187,7 +187,7 @@ def test_graph_source_picks_the_folder():
             calls.append(("inbox", limit))
             return [HAM]
 
-        def list_folder(self, folder, limit):
+        def list_folder(self, folder, limit, offset=0):
             calls.append((folder, limit))
             return [PHISH]
 
@@ -195,3 +195,30 @@ def test_graph_source_picks_the_folder():
     assert source.fetch(3)[0].source_id == HAM["id"]
     assert source.fetch(4, "junk")[0].source_id == PHISH["id"]
     assert calls == [("inbox", 3), ("junk", 4)]
+
+
+def test_offset_skips_the_emails_already_loaded():
+    client, session = _client([("messages", FakeResponse(200, page([HAM])))])
+    client.list_folder("inbox", limit=5, offset=10)
+    assert "&$skip=10" in session.calls[0][0] and "$top=5" in session.calls[0][0]
+    client.list_folder("inbox", limit=5)
+    assert "$skip" not in session.calls[1][0]  # the first page asks for no skip
+
+
+def test_graph_source_passes_the_offset_on_and_keeps_the_plain_inbox_call_for_the_first_page():
+    calls = []
+
+    class Recorder:
+        def list_inbox(self, limit):
+            calls.append(("list_inbox", limit))
+            return [HAM]
+
+        def list_folder(self, folder, limit, offset=0):
+            calls.append((folder, limit, offset))
+            return [PHISH]
+
+    source = GraphSource(Recorder())
+    source.fetch(5)
+    source.fetch(5, "inbox", 5)
+    source.fetch(5, "junk", 10)
+    assert calls == [("list_inbox", 5), ("inbox", 5, 5), ("junk", 5, 10)]

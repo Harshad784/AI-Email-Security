@@ -42,8 +42,10 @@ class FakeGraph:
             raise self.error
         return self.items[:limit]
 
-    def list_folder(self, folder, limit):
-        self.last_folder = folder
+    last_offset = None
+
+    def list_folder(self, folder, limit, offset=0):
+        self.last_folder, self.last_offset = folder, offset
         return self.list_inbox(limit)
 
     def get_message(self, message_id):
@@ -175,3 +177,14 @@ def test_detail_includes_the_defanged_message_text_but_the_list_does_not():
     assert "hxxp://198[.]51[.]100[.]7" in body["body"] and "[link goes to" in body["body"]
     assert "http://" not in detail.text and "https://" not in detail.text
     assert detail.headers["cache-control"] == "no-store"
+
+
+def test_the_inbox_loads_in_pages_and_says_where_each_page_starts():
+    graph = FakeGraph([HAM])
+    with client_with(graph) as (client, _):
+        first = client.get("/mail/messages?limit=5")
+        later = client.get("/mail/messages?limit=5&offset=10")
+        bad = client.get("/mail/messages?limit=5&offset=-1")
+    assert first.json()["offset"] == 0 and later.json()["offset"] == 10
+    assert graph.last_offset == 10 and graph.last_folder == "inbox"  # a later page uses the folder call
+    assert bad.status_code == 422

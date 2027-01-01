@@ -88,14 +88,15 @@ class GraphClient:
         """Newest inbox messages first. Follows paging links until `limit` is reached."""
         return self.list_folder("inbox", limit)
 
-    def list_folder(self, folder: str, limit: int = 25) -> list[dict]:
+    def list_folder(self, folder: str, limit: int = 25, offset: int = 0) -> list[dict]:
         if folder not in FOLDERS:
             raise ValueError(f"folder must be one of {', '.join(FOLDERS)}")
-        limit = max(1, limit)
+        limit, offset = max(1, limit), max(0, int(offset))
         url: str | None = (
             f"{self._base}/me/mailFolders/{FOLDERS[folder]}/messages"
             f"?$top={min(limit, PAGE_SIZE)}&$select={SELECT_FIELDS}"
             "&$orderby=receivedDateTime%20desc"
+            + (f"&$skip={offset}" if offset else "")
         )
         items: list[dict] = []
         while url and len(items) < limit:
@@ -170,8 +171,11 @@ class GraphSource:
     def __init__(self, client: GraphClient):
         self._client = client
 
-    def fetch(self, limit: int, folder: str = "inbox") -> list[Message]:
-        items = self._client.list_inbox(limit) if folder == "inbox" else self._client.list_folder(folder, limit)
+    def fetch(self, limit: int, folder: str = "inbox", offset: int = 0) -> list[Message]:
+        if folder == "inbox" and offset == 0:
+            items = self._client.list_inbox(limit)
+        else:
+            items = self._client.list_folder(folder, limit, offset)
         return [graph_to_message(item) for item in items]
 
     def fetch_one(self, message_id: str) -> Message:
