@@ -74,15 +74,17 @@ def _graph_call(func, *args):
 def list_messages(
     limit: int = Query(25, ge=1, le=100),
     folder: Literal["inbox", "junk"] = "inbox",
+    offset: int = Query(0, ge=0, le=1000),
     session: Session = Depends(require_session),
     auth: MicrosoftAuth = Depends(get_auth),
     factory: Callable[[str], GraphClient] = Depends(get_graph_factory),
     cal_store: CalibrationStore = Depends(get_calibration_store),
 ) -> JSONResponse:
-    """Fetch the newest messages of the Inbox (or Junk) and analyze each one. Nothing is stored."""
+    """Fetch a page of the newest messages of the Inbox (or Junk), starting after `offset`, and analyze each one.
+    The page loads them a few at a time so it can show real progress. Nothing is stored."""
     limit = min(limit, get_settings().graph_max_messages)
     source = GraphSource(_client(session, auth, factory))
-    messages = _graph_call(source.fetch, limit, folder)
+    messages = _graph_call(source.fetch, limit, folder, offset)
     calibrator = user_calibrator_for(session, cal_store)
 
     results = []
@@ -103,7 +105,7 @@ def list_messages(
             entry["analysis"] = None
         results.append(entry)
 
-    return JSONResponse({"account": session.user, "count": len(results), "messages": results})
+    return JSONResponse({"account": session.user, "count": len(results), "offset": offset, "messages": results})
 
 
 @router.get("/messages/{message_id}")

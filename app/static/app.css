@@ -150,3 +150,8 @@ main { padding: 16px 20px 40px; max-width: 1400px; margin: 0 auto; }
 .item-explain { font-size: 13px; margin-top: 2px; overflow-wrap: anywhere; }
 .item-explain .muted { margin-top: 1px; }
 .verdict div + div { margin-top: 2px; }
+
+.progress-row { display: flex; align-items: center; gap: 12px; }
+.progress { flex: 1; height: 10px; background: var(--line); border-radius: 5px; overflow: hidden; }
+.progress span { display: block; height: 100%; background: var(--accent); border-radius: 5px; transition: width .3s ease; }
+.progress-pct { min-width: 3.4em; text-align: right; font-variant-numeric: tabular-nums; }

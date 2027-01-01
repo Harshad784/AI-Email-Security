@@ -25,7 +25,7 @@
   // ---------- state ----------
   const state = {
     me: null, booting: true, view: "inbox", limit: 25, folder: "inbox",
-    messages: [], inboxLoaded: false, inboxLoading: false,
+    messages: [], inboxLoaded: false, inboxLoading: false, loadToken: 0, progress: null,
     selectedId: null, detail: null, detailLoading: false, reportInfo: null,
     stats: null, queue: [], queueFilter: "open", selectedReport: null,
     calib: { status: null, queue: [], loading: false, result: null, effect: null, effectLoading: false },
@@ -75,6 +75,19 @@
     if (analysis.label === "phishing") return { text: "Likely phishing", cls: "badge-phishing", headline: "Likely phishing" };
     if (analysis.label === "spam") return { text: "Looks like spam", cls: "badge-spam", headline: "Looks like spam" };
     return { text: "No strong signs", cls: "badge-ok", headline: "No strong signs of phishing" };
+  }
+
+  function progressPercent() {
+    const p = state.progress;
+    return p && p.total ? Math.min(100, Math.floor((p.done / p.total) * 100)) : 0;
+  }
+
+  function progressBar(percent, label) {
+    const fill = h("span"); fill.style.width = `${percent}%`;
+    return h("div", { class: "progress-row" },
+      h("div", { class: "progress", role: "progressbar", "aria-label": label, "aria-valuemin": "0", "aria-valuemax": "100",
+        "aria-valuenow": String(percent) }, fill),
+      h("strong", { class: "progress-pct", text: `${percent}%` }));
   }
 
   function loadingBar(label) {
@@ -200,9 +213,13 @@
           h("span", { class: "small muted", text: when(message.received) }),
           h("span", { class: `badge ${verdict.cls}`, text: verdict.text }))));
     }
-    const loading = state.inboxLoading ? h("div", { class: "card loading-card" }, loadingBar("Loading your emails"),
-      h("div", { class: "small muted", text: state.messages.length ? "Refreshing your emails…"
-        : "Reading your latest emails and checking each one. This can take 10 to 20 seconds." })) : null;
+    const percent = progressPercent();
+    const loading = state.inboxLoading ? h("div", { class: "card loading-card" }, progressBar(percent, "Loading your emails"),
+      h("div", { class: "small muted", text: state.progress && state.progress.finished !== undefined
+        ? `Done. ${state.progress.finished} emails checked (100%)`
+        : state.progress && state.progress.done
+        ? `Checked ${state.progress.done} of ${state.progress.total} emails (${percent}%)`
+        : "Connecting to Outlook and checking your first emails…" })) : null;
     return h("div", {}, renderCalibBanner(), toolbar, loading, h("div", { class: "layout" }, list, renderDetail()));
   }
 
@@ -439,14 +456,35 @@
     if (state.me) { loadInbox(false); loadCalibStatus(); }
   }
 
+  const BATCH = 5; // emails per request, so the progress bar reflects real work
+
   async function loadInbox(force) {
-    if (state.inboxLoading || (state.inboxLoaded && !force)) return;
-    state.inboxLoading = true; render();
+    if (!force && (state.inboxLoading || state.inboxLoaded)) return;
+    const token = ++state.loadToken; // a newer load (for example another folder) replaces this one
+    const total = state.limit, folder = state.folder;
+    state.inboxLoading = true; state.progress = { done: 0, total }; render();
+    const fresh = [];
     try {
-      const data = await api(`/mail/messages?limit=${state.limit}&folder=${state.folder}`);
-      state.messages = data.messages; state.inboxLoaded = true;
-      if (!state.messages.some((m) => m.id === state.selectedId)) { state.selectedId = null; state.detail = null; }
-    } catch (error) { handle(error); }
+      for (let offset = 0; offset < total; offset += BATCH) {
+        const size = Math.min(BATCH, total - offset);
+        const data = await api(`/mail/messages?limit=${size}&offset=${offset}&folder=${folder}`);
+        if (token !== state.loadToken) return;
+        fresh.push(...data.messages);
+        state.messages = fresh.slice(); state.progress.done = Math.min(total, fresh.length);
+        render();
+        if (data.messages.length < size) break; // reached the end of the folder
+      }
+      state.inboxLoaded = true;
+      // Show 100% for a moment so the finish is visible, even when the folder held fewer than we asked for.
+      state.progress = { done: total, total, finished: fresh.length };
+      render();
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    } catch (error) {
+      if (token !== state.loadToken) return;
+      handle(error);
+    }
+    if (token !== state.loadToken) return;
+    if (!state.messages.some((m) => m.id === state.selectedId)) { state.selectedId = null; state.detail = null; }
     state.inboxLoading = false; render();
   }
 
